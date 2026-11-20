@@ -11,6 +11,7 @@ import com.javaguy.nhx.security.CustomUserDetailsService;
 import com.javaguy.nhx.security.JwtTokenProvider;
 import com.javaguy.nhx.security.WithUserPrincipal;
 import com.javaguy.nhx.service.admin.AdminService;
+import com.javaguy.nhx.service.mint.AdminMintService;
 import com.javaguy.nhx.config.TestSecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,8 @@ class AdminControllerTest {
 
         @MockitoBean
         private AdminService adminService;
+        @MockitoBean
+        private AdminMintService adminMintService;
         @MockitoBean
         private JwtTokenProvider jwtTokenProvider;
         @MockitoBean

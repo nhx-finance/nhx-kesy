@@ -58,7 +58,7 @@ class KesyControllerTest {
                 UUID walletId = UUID.randomUUID();
 
                 mintRequest = new MintRequest();
-                mintRequest.setAmountKes(BigDecimal.valueOf(1000));
+                mintRequest.setAmountKes(BigDecimal.valueOf(1000000));
                 mintRequest.setWalletId(walletId);
                 //mintRequest.setTransaction_message("test message");
                 mintResponse = MintResponse.builder().requestId(requestId).transactionId(UUID.randomUUID()).build();

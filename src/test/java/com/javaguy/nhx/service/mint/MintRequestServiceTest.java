@@ -1,14 +1,11 @@
 package com.javaguy.nhx.service.mint;
 
-import com.javaguy.nhx.config.MultisigProperties;
 import com.javaguy.nhx.exception.custom.InvalidMintAmountException;
 import com.javaguy.nhx.exception.custom.KycNotVerifiedException;
 import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.WalletMismatchException;
 import com.javaguy.nhx.model.dto.request.MintRequest;
-import com.javaguy.nhx.model.dto.request.UnsignedTransactionRequest;
 import com.javaguy.nhx.model.dto.response.MintResponseDto;
-import com.javaguy.nhx.model.dto.response.UnsignedTransactionResponse;
 import com.javaguy.nhx.model.entity.Mint;
 import com.javaguy.nhx.model.entity.User;
 import com.javaguy.nhx.model.entity.Wallet;
@@ -28,7 +25,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -50,11 +46,6 @@ class MintRequestServiceTest {
     private WalletRepository walletRepository;
     @Mock
     private NotificationService notificationService;
-    @Mock
-    private UnsignedTransactionService unsignedTransactionService;
-    @Mock
-    private MultisigProperties multisigProperties;
-
     @InjectMocks
     private MintRequestService mintRequestService;
 
@@ -86,7 +77,7 @@ class MintRequestServiceTest {
                 .build();
 
         mintRequest = new MintRequest();
-        mintRequest.setAmountKes(BigDecimal.valueOf(150.00));
+        mintRequest.setAmountKes(new BigDecimal("1000000.00"));
         mintRequest.setWalletId(walletId);
         //mintRequest.setTransaction_message("Test transaction message");
 
@@ -100,17 +91,12 @@ class MintRequestServiceTest {
                 .createdAt(LocalDateTime.now())
                 .build();
 
-        lenient().when(multisigProperties.getAccountId()).thenReturn("1.2.3");
-        lenient().when(multisigProperties.getKeyList()).thenReturn(Arrays.asList("key1", "key2", "key3"));
     }
 
     @Test
     void requestMint_Success() {
-        UUID mockTransactionId = UUID.randomUUID();
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(walletRepository.findById(walletId)).thenReturn(Optional.of(wallet));
-        when(unsignedTransactionService.createUnsignedTransaction(any(UnsignedTransactionRequest.class)))
-                .thenReturn(new UnsignedTransactionResponse(mockTransactionId.toString()));
         when(mintRepository.save(any(Mint.class))).thenReturn(mint);
         doNothing().when(notificationService).notifyUserOnMintStatusChange(any(User.class), any(Mint.class),
                 anyString());
@@ -119,11 +105,10 @@ class MintRequestServiceTest {
 
         assertNotNull(response);
         assertEquals(mintId, response.getRequestId());
-        assertEquals(mockTransactionId, response.getTransactionId());
+        assertNotNull(response.getTransactionId());
         verify(userRepository, times(1)).findById(userId);
         verify(walletRepository, times(1)).findById(walletId);
-        verify(unsignedTransactionService, times(1)).createUnsignedTransaction(any(UnsignedTransactionRequest.class));
-        verify(mintRepository, times(1)).save(any(Mint.class));
+        verify(mintRepository, times(2)).save(any(Mint.class));
         verify(notificationService, times(1)).notifyUserOnMintStatusChange(any(User.class), any(Mint.class),
                 anyString());
     }
