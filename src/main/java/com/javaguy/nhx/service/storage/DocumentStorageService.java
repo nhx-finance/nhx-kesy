@@ -1,11 +1,19 @@
 package com.javaguy.nhx.service.storage;
 
 import com.javaguy.nhx.exception.custom.StorageException;
-import org.springframework.web.multipart.MultipartFile;
+
+import java.io.InputStream;
+import java.net.URI;
+import java.time.Duration;
+import java.util.Optional;
 
 public interface DocumentStorageService {
-    /**
-     * Stores a file and returns a storage URI or absolute path reference.
-     */
-    String store(String folder, MultipartFile file) throws StorageException;
+    StoredObject store(String objectKey, InputStream content, long sizeBytes, String contentType, String sha256)
+            throws StorageException;
+
+    void delete(String objectKey) throws StorageException;
+
+    StorageObjectContent open(String objectKey) throws StorageException;
+
+    Optional<URI> createReadUrl(String objectKey, Duration ttl, String downloadFilename) throws StorageException;
 }

@@ -1,12 +1,9 @@
 package com.javaguy.nhx.service.auth;
 
-import com.javaguy.nhx.exception.custom.ConflictException;
-import com.javaguy.nhx.exception.custom.KycNotVerifiedException;
 import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.ValidationException;
 import com.javaguy.nhx.model.dto.request.DetailsRequest;
 import com.javaguy.nhx.model.dto.request.UserProfileRequest;
-import com.javaguy.nhx.model.dto.request.WalletRequest;
 import com.javaguy.nhx.model.dto.response.UserProfileResponse;
 import com.javaguy.nhx.model.entity.User;
 import com.javaguy.nhx.model.entity.Wallet;
@@ -45,30 +42,7 @@ public class UserService {
         user.setTermsAccepted(request.termsAgreed());
         userRepository.save(user);
 
-        log.info("Details submitted for user {}: {}", userId, request.firstName());
-    }
-
-    @Transactional
-    public UUID addWhitelistedWallet(UUID userId, WalletRequest request) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-
-        if (user.getKycStatus() != KycStatus.VERIFIED) {
-            throw new KycNotVerifiedException("User KYC must be VERIFIED to whitelist a wallet.");
-        }
-
-        if (walletRepository.findByUserAndWalletAddress(user, request.walletAddress()).isPresent()) {
-            throw new ConflictException("Wallet address already whitelisted for this user.");
-        }
-
-        Wallet wallet = Wallet.builder()
-                .user(user)
-                .walletAddress(request.walletAddress())
-                .build();
-        walletRepository.save(wallet);
-
-        log.info("Wallet {} whitelisted for user {}", request.walletAddress(), userId);
-        return wallet.getId();
+        log.info("Details submitted for userId={}", userId);
     }
 
     @Transactional(readOnly = true)

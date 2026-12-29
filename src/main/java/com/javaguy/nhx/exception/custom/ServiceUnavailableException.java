@@ -1,16 +1,13 @@
 package com.javaguy.nhx.exception.custom;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ResponseStatus;
 
-@ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
-public class ServiceUnavailableException extends RuntimeException {
-
+public class ServiceUnavailableException extends BaseException {
     public ServiceUnavailableException(String message) {
-        super(message);
+        super(message, HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     public ServiceUnavailableException(String message, Throwable cause) {
-        super(message, cause);
+        super(message, HttpStatus.SERVICE_UNAVAILABLE, cause);
     }
 }

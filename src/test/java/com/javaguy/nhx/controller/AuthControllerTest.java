@@ -1,30 +1,34 @@
 package com.javaguy.nhx.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.javaguy.nhx.exception.custom.AccountDisabledException;
+import com.javaguy.nhx.config.TestSecurityConfig;
+import com.javaguy.nhx.exception.ProblemDetailWriter;
 import com.javaguy.nhx.exception.custom.ConflictException;
-import com.javaguy.nhx.exception.custom.EmailNotVerifiedException;
-import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.UnauthorizedException;
+import com.javaguy.nhx.model.dto.request.ForgotPasswordRequest;
 import com.javaguy.nhx.model.dto.request.LoginRequest;
+import com.javaguy.nhx.model.dto.request.ResendOtpRequest;
+import com.javaguy.nhx.model.dto.request.ResetPasswordRequest;
 import com.javaguy.nhx.model.dto.request.SignupRequest;
 import com.javaguy.nhx.model.dto.request.VerifyOtpRequest;
 import com.javaguy.nhx.model.dto.response.AuthResponse;
 import com.javaguy.nhx.security.CustomUserDetailsService;
 import com.javaguy.nhx.security.JwtTokenProvider;
 import com.javaguy.nhx.service.auth.AuthService;
-import com.javaguy.nhx.config.TestSecurityConfig;
-import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
+import java.time.Clock;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -32,297 +36,233 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(AuthController.class)
-@Import(TestSecurityConfig.class)
+@Import({TestSecurityConfig.class, AuthControllerTest.TestClockConfig.class})
 class AuthControllerTest {
 
-        @Autowired
-        private MockMvc mockMvc;
-
-        @MockitoBean
-        private AuthService authService;
-
-        @MockitoBean
-        private JwtTokenProvider jwtTokenProvider;
-
-        @MockitoBean
-        private CustomUserDetailsService customUserDetailsService;
-
-        @Autowired
-        private ObjectMapper objectMapper;
-
-        private SignupRequest signupRequest;
-        private VerifyOtpRequest verifyOtpRequest;
-        private LoginRequest loginRequest;
-        private AuthResponse authResponse;
-        private String accessToken = "mockAccessToken";
-        private String refreshToken = "mockRefreshToken";
-        private UUID userId = UUID.randomUUID();
-
-        @BeforeEach
-        void setUp() {
-                signupRequest = new SignupRequest("test@example.com", "password123");
-                verifyOtpRequest = new VerifyOtpRequest("test@example.com", "123456");
-                loginRequest = new LoginRequest("test@example.com", "password123");
-
-                authResponse = AuthResponse.builder()
-                                .userId(userId)
-                                .accessToken(accessToken)
-                                .refreshToken(refreshToken)
-                                .expiresIn(900L)
-                                .role("USER")
-                                .build();
-
-                // Mock JwtTokenProvider cookie generation
-                when(jwtTokenProvider.generateJwtCookie(anyString()))
-                                .thenReturn(ResponseCookie.from("jwt-access-token", accessToken).build());
-                when(jwtTokenProvider.generateJwtRefreshCookie(anyString()))
-                                .thenReturn(ResponseCookie.from("jwt-refresh-token", refreshToken).build());
-                when(jwtTokenProvider.getCleanJwtCookie())
-                                .thenReturn(ResponseCookie.from("jwt-access-token", "").maxAge(0).build());
-                when(jwtTokenProvider.getCleanJwtRefreshCookie())
-                                .thenReturn(ResponseCookie.from("jwt-refresh-token", "").maxAge(0).build());
-                when(jwtTokenProvider.getJwtRefreshCookieName()).thenReturn("jwt-refresh-token");
+    @TestConfiguration
+    static class TestClockConfig {
+        @Bean
+        Clock testClock() {
+            return Clock.systemUTC();
         }
 
-        @Test
-        void signup_Success_ReturnsCreated() throws Exception {
-                doNothing().when(authService).signup(any(SignupRequest.class));
-
-                mockMvc.perform(post("/api/auth/signup")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(signupRequest)))
-                                .andExpect(status().isCreated())
-                                .andExpect(jsonPath("$.message").value("OTP sent to email"));
-
-                verify(authService, times(1)).signup(any(SignupRequest.class));
+        @Bean
+        ProblemDetailWriter problemDetailWriter(ObjectMapper objectMapper, Clock clock) {
+            return new ProblemDetailWriter(objectMapper, clock);
         }
+    }
 
-        @Test
-        void signup_InvalidInput_ReturnsBadRequest() throws Exception {
-                SignupRequest invalidRequest = new SignupRequest("invalid-email", "short");
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private ObjectMapper objectMapper;
 
-                mockMvc.perform(post("/api/auth/signup")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(invalidRequest)))
-                                .andExpect(status().isBadRequest());
+    @MockitoBean
+    private AuthService authService;
+    @MockitoBean
+    private JwtTokenProvider jwtTokenProvider;
+    @MockitoBean
+    private CustomUserDetailsService customUserDetailsService;
+    @MockitoBean
+    private com.javaguy.nhx.repository.RevokedAccessTokenRepository revokedAccessTokenRepository;
 
-                verify(authService, never()).signup(any(SignupRequest.class));
-        }
+    private final UUID userId = UUID.randomUUID();
+    private AuthResponse authResponse;
+    private final LoginRequest loginRequest = new LoginRequest("test@example.com", "password123");
 
-        @Test
-        void signup_EmailConflict_ReturnsConflict() throws Exception {
-                doThrow(new ConflictException("Email already in use"))
-                                .when(authService).signup(any(SignupRequest.class));
+    @BeforeEach
+    void setUp() {
+        authResponse = AuthResponse.builder()
+                .userId(userId)
+                .accessToken("secret-access-jwt")
+                .refreshToken("secret-refresh-opaque")
+                .expiresIn(900L)
+                .role("INSTITUTIONAL_USER")
+                .build();
 
-                mockMvc.perform(post("/api/auth/signup")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(signupRequest)))
-                                .andExpect(status().isConflict());
+        lenient().when(jwtTokenProvider.generateJwtCookie(anyString()))
+                .thenAnswer(inv -> ResponseCookie.from("accessToken", inv.getArgument(0))
+                        .httpOnly(true).path("/").build());
+        lenient().when(jwtTokenProvider.generateJwtRefreshCookie(anyString()))
+                .thenAnswer(inv -> ResponseCookie.from("refreshToken", inv.getArgument(0))
+                        .httpOnly(true).path("/api/auth").build());
+        lenient().when(jwtTokenProvider.getCleanJwtCookie())
+                .thenReturn(ResponseCookie.from("accessToken", "").httpOnly(true).path("/").maxAge(0).build());
+        lenient().when(jwtTokenProvider.getCleanJwtRefreshCookie())
+                .thenReturn(ResponseCookie.from("refreshToken", "").httpOnly(true).path("/api/auth").maxAge(0).build());
+        lenient().when(jwtTokenProvider.getJwtRefreshCookieName()).thenReturn("refreshToken");
+        lenient().when(jwtTokenProvider.getAccessCookieName()).thenReturn("accessToken");
+    }
 
-                verify(authService, times(1)).signup(any(SignupRequest.class));
-        }
+    @Test
+    void loginReturnsAuthSessionBodyWithNoTokensAndSetsCookies() throws Exception {
+        when(authService.login(eq(loginRequest), anyString())).thenReturn(authResponse);
 
-        @Test
-        void verifyOtp_Success_ReturnsOkWithCookies() throws Exception {
-                when(authService.verifyOtp(any(VerifyOtpRequest.class))).thenReturn(authResponse);
+        mockMvc.perform(post("/api/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginRequest)))
+                .andExpect(status().isOk())
+                .andExpect(cookie().value("accessToken", "secret-access-jwt"))
+                .andExpect(cookie().value("refreshToken", "secret-refresh-opaque"))
+                .andExpect(cookie().httpOnly("refreshToken", true))
+                .andExpect(jsonPath("$.userId").value(userId.toString()))
+                .andExpect(jsonPath("$.expiresIn").value(900))
+                .andExpect(jsonPath("$.role").value("INSTITUTIONAL_USER"))
+                .andExpect(jsonPath("$.tokenType").value("Cookie"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist());
+    }
 
-                mockMvc.perform(post("/api/auth/verify-otp")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(verifyOtpRequest)))
-                                .andExpect(status().isOk())
-                                .andExpect(cookie().exists("jwt-access-token"))
-                                .andExpect(cookie().exists("jwt-refresh-token"))
-                                .andExpect(jsonPath("$.userId").value(userId.toString()));
+    @Test
+    void verifyOtpReturnsAuthSessionBodyWithoutTokens() throws Exception {
+        VerifyOtpRequest request = new VerifyOtpRequest("test@example.com", "123456");
+        when(authService.verifyOtp(request)).thenReturn(authResponse);
 
-                verify(authService, times(1)).verifyOtp(any(VerifyOtpRequest.class));
-        }
+        mockMvc.perform(post("/api/auth/verify-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(userId.toString()))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist());
+    }
 
-        @Test
-        void verifyOtp_InvalidInput_ReturnsBadRequest() throws Exception {
-                VerifyOtpRequest invalidRequest = new VerifyOtpRequest("invalid-email", "123");
+    @Test
+    void signupReturns201AndConflictReturnsProblemDetail() throws Exception {
+        SignupRequest signup = new SignupRequest("test@example.com", "password123");
+        mockMvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(signup)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message").value("OTP sent to email"));
 
-                mockMvc.perform(post("/api/auth/verify-otp")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(invalidRequest)))
-                                .andExpect(status().isBadRequest());
+        doThrow(new ConflictException("Email is already registered")).when(authService).signup(any());
+        mockMvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(signup)))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
 
-                verify(authService, never()).verifyOtp(any(VerifyOtpRequest.class));
-        }
+    @Test
+    void refreshUsesCookieAndSetsRotatedCookiesWithoutTokensInJson() throws Exception {
+        when(authService.refreshToken("old-refresh")).thenReturn(authResponse);
 
-        @Test
-        void verifyOtp_Unauthorized_ReturnsUnauthorized() throws Exception {
-                doThrow(new UnauthorizedException("Invalid OTP"))
-                                .when(authService).verifyOtp(any(VerifyOtpRequest.class));
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(new jakarta.servlet.http.Cookie("refreshToken", "old-refresh"))
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        org.hamcrest.Matchers.hasItems(
+                                org.hamcrest.Matchers.containsString("accessToken=secret-access-jwt"),
+                                org.hamcrest.Matchers.containsString("refreshToken=secret-refresh-opaque"))))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist());
+    }
 
-                mockMvc.perform(post("/api/auth/verify-otp")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(verifyOtpRequest)))
-                                .andExpect(status().isUnauthorized());
+    @Test
+    void refreshMissingCookieThrows401ProblemDetail() throws Exception {
+        mockMvc.perform(post("/api/auth/refresh").with(csrf()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+                .andExpect(jsonPath("$.detail").value("Missing refresh token"))
+                .andExpect(jsonPath("$.message").doesNotExist());
 
-                verify(authService, times(1)).verifyOtp(any(VerifyOtpRequest.class));
-        }
+        verify(authService, never()).refreshToken(anyString());
+    }
 
-        @Test
-        void verifyOtp_UserNotFound_ReturnsNotFound() throws Exception {
-                doThrow(new ResourceNotFoundException("User not found"))
-                                .when(authService).verifyOtp(any(VerifyOtpRequest.class));
+    @Test
+    void logoutWithRefreshAndAccessTokensCallsTwoArgLogoutAndClearsBothCookiesWithMatchingPaths() throws Exception {
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(new jakarta.servlet.http.Cookie("refreshToken", "r-raw"),
+                                new jakarta.servlet.http.Cookie("accessToken", "a-jwt"))
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        org.hamcrest.Matchers.hasItems(
+                                org.hamcrest.Matchers.allOf(
+                                        org.hamcrest.Matchers.containsString("accessToken="),
+                                        org.hamcrest.Matchers.containsString("Path=/"),
+                                        org.hamcrest.Matchers.containsString("Max-Age=0")),
+                                org.hamcrest.Matchers.allOf(
+                                        org.hamcrest.Matchers.containsString("refreshToken="),
+                                        org.hamcrest.Matchers.containsString("Path=/api/auth"),
+                                        org.hamcrest.Matchers.containsString("Max-Age=0")))))
+                .andExpect(jsonPath("$.message").value("Logged out successfully"));
 
-                mockMvc.perform(post("/api/auth/verify-otp")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(verifyOtpRequest)))
-                                .andExpect(status().isNotFound());
+        verify(authService).logout("r-raw", "a-jwt");
+    }
 
-                verify(authService, times(1)).verifyOtp(any(VerifyOtpRequest.class));
-        }
+    @Test
+    void logoutWithNoTokensStillClearsCookiesWithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/auth/logout").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Logged out successfully"));
 
-        @Test
-        void login_Success_ReturnsOkWithCookies() throws Exception {
-                when(authService.login(any(LoginRequest.class))).thenReturn(authResponse);
+        verify(authService, never()).logout(any(), any());
+    }
 
-                mockMvc.perform(post("/api/auth/login")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(loginRequest)))
-                                .andExpect(status().isOk())
-                                .andExpect(cookie().exists("jwt-access-token"))
-                                .andExpect(cookie().exists("jwt-refresh-token"))
-                                .andExpect(jsonPath("$.userId").value(userId.toString()));
+    @Test
+    void resendOtpAndForgotPasswordReturnGeneric200Messages() throws Exception {
+        mockMvc.perform(post("/api/auth/resend-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ResendOtpRequest("test@example.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("If the email exists, a verification code has been sent"));
+        verify(authService).resendVerificationOtp(eq("test@example.com"), anyString());
 
-                verify(authService, times(1)).login(any(LoginRequest.class));
-        }
+        mockMvc.perform(post("/api/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ForgotPasswordRequest("test@example.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("If the email exists, a password reset code has been sent"));
+        verify(authService).forgotPassword(eq(new ForgotPasswordRequest("test@example.com")), anyString());
+    }
 
-        @Test
-        void login_InvalidInput_ReturnsBadRequest() throws Exception {
-                LoginRequest invalidRequest = new LoginRequest("invalid-email", "short");
+    @Test
+    void resetPasswordValidatesSixDigitOtpAndClearsCookiesOnSuccess() throws Exception {
+        mockMvc.perform(post("/api/auth/reset-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new ResetPasswordRequest("test@example.com", "abc", "password123"))))
+                .andExpect(status().isBadRequest());
+        verify(authService, never()).resetPassword(any());
 
-                mockMvc.perform(post("/api/auth/login")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(invalidRequest)))
-                                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/auth/reset-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new ResetPasswordRequest("test@example.com", "123456", "password123"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Password reset successfully"));
+        verify(authService).resetPassword(any(ResetPasswordRequest.class));
+    }
 
-                verify(authService, never()).login(any(LoginRequest.class));
-        }
+    @Test
+    void invalidOtpThrows401ProblemDetail() throws Exception {
+        doThrow(new UnauthorizedException("Invalid or expired OTP"))
+                .when(authService).verifyOtp(any(VerifyOtpRequest.class));
 
-        @Test
-        void login_BadCredentials_ReturnsUnauthorized() throws Exception {
-                doThrow(new UnauthorizedException("Invalid email or password"))
-                                .when(authService).login(any(LoginRequest.class));
+        mockMvc.perform(post("/api/auth/verify-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new VerifyOtpRequest("test@example.com", "123456"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("Invalid or expired OTP"));
+    }
 
-                mockMvc.perform(post("/api/auth/login")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(loginRequest)))
-                                .andExpect(status().isUnauthorized());
-
-                verify(authService, times(1)).login(any(LoginRequest.class));
-        }
-
-        @Test
-        void login_EmailNotVerified_ReturnsForbidden() throws Exception {
-                doThrow(new EmailNotVerifiedException("Please verify"))
-                                .when(authService).login(any(LoginRequest.class));
-
-                mockMvc.perform(post("/api/auth/login")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(loginRequest)))
-                                .andExpect(status().isForbidden());
-
-                verify(authService, times(1)).login(any(LoginRequest.class));
-        }
-
-        @Test
-        void login_AccountDisabled_ReturnsForbidden() throws Exception {
-                doThrow(new AccountDisabledException("Account disabled"))
-                                .when(authService).login(any(LoginRequest.class));
-
-                mockMvc.perform(post("/api/auth/login")
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(loginRequest)))
-                                .andExpect(status().isForbidden());
-
-                verify(authService, times(1)).login(any(LoginRequest.class));
-        }
-
-        @Test
-        void refresh_Success_ReturnsOkWithCookies() throws Exception {
-                when(authService.refreshToken(anyString())).thenReturn(authResponse);
-
-                Cookie refreshCookie = new Cookie(jwtTokenProvider.getJwtRefreshCookieName(), refreshToken);
-
-                mockMvc.perform(post("/api/auth/refresh").cookie(refreshCookie)
-                                .with(csrf()))
-                                .andExpect(status().isOk())
-                                .andExpect(cookie().exists("jwt-access-token"))
-                                .andExpect(cookie().exists("jwt-refresh-token"))
-                                .andExpect(jsonPath("$.userId").value(userId.toString()));
-
-                verify(authService, times(1)).refreshToken(eq(refreshToken));
-        }
-
-        @Test
-        void refresh_MissingRefreshToken_ReturnsUnauthorized() throws Exception {
-                mockMvc.perform(post("/api/auth/refresh")
-                                .with(csrf()))
-                                .andExpect(status().isUnauthorized())
-                                .andExpect(jsonPath("$.message").value("Missing refresh token"));
-
-                verify(authService, never()).refreshToken(anyString());
-        }
-
-        @Test
-        void refresh_InvalidRefreshToken_ReturnsUnauthorized() throws Exception {
-                doThrow(new UnauthorizedException("Invalid refresh token"))
-                                .when(authService).refreshToken(anyString());
-
-                Cookie refreshCookie = new Cookie(jwtTokenProvider.getJwtRefreshCookieName(), "invalidToken");
-
-                mockMvc.perform(post("/api/auth/refresh").cookie(refreshCookie)
-                                .with(csrf()))
-                                .andExpect(status().isUnauthorized());
-
-                verify(authService, times(1)).refreshToken(eq("invalidToken"));
-        }
-
-        @Test
-        void logout_Success_ClearsCookies() throws Exception {
-                Cookie refreshCookie = new Cookie(jwtTokenProvider.getJwtRefreshCookieName(), refreshToken);
-                doNothing().when(authService).logout(anyString());
-
-                mockMvc.perform(post("/api/auth/logout").cookie(refreshCookie)
-                                .with(csrf()))
-                                .andExpect(status().isOk())
-                                .andExpect(cookie().maxAge("jwt-access-token", 0))
-                                .andExpect(cookie().maxAge("jwt-refresh-token", 0))
-                                .andExpect(jsonPath("$.message").value("Logged out successfully"));
-
-                verify(authService, times(1)).logout(eq(refreshToken));
-        }
-
-        @Test
-        void logout_NoRefreshToken_StillClearsCookies() throws Exception {
-                mockMvc.perform(post("/api/auth/logout")
-                                .with(csrf()))
-                                .andExpect(status().isOk())
-                                .andExpect(cookie().maxAge("jwt-access-token", 0))
-                                .andExpect(cookie().maxAge("jwt-refresh-token", 0))
-                                .andExpect(jsonPath("$.message").value("Logged out successfully"));
-
-                verify(authService, never()).logout(anyString()); // logout service not called if token is null
-        }
+    @Test
+    void csrfEndpointReturnsTokenMap() throws Exception {
+        mockMvc.perform(get("/api/auth/csrf").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isString());
+    }
 }

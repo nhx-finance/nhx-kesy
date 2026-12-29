@@ -2,9 +2,121 @@ spring:
   application:
     name: nhx-kesy-platform
   profiles:
-    active: prod
+    default: dev
+  autoconfigure:
+    exclude:
+      - com.azure.spring.cloud.autoconfigure.implementation.storage.blob.AzureStorageBlobAutoConfiguration
+      - com.azure.spring.cloud.autoconfigure.implementation.storage.blob.AzureStorageBlobResourceAutoConfiguration
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 1
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          connectiontimeout: 5000
+          timeout: 10000
+          writetimeout: 10000
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 10MB
+      max-request-size: 25MB
+      file-size-threshold: 2MB
+
+server:
+  forward-headers-strategy: framework
+
+jwt:
+  secret: ${JWT_SECRET:local-dev-jwt-secret-key-at-least-32-bytes-long}
+  access-token-expiry: ${ACCESS_TOKEN_EXPIRY:15m}
+  refresh-token-expiry: ${REFRESH_TOKEN_EXPIRY:7d}
+  cookie-secure: ${COOKIE_SECURE:false}
+  cookie-same-site: ${COOKIE_SAME_SITE:Lax}
+
+app:
+  name: ${APP_NAME:NHX KESY}
+  base-url: ${APP_BASE_URL:http://localhost:3000}
+  support-email: ${APP_SUPPORT_EMAIL:support@nhx.finance}
+  admin-email: ${ADMIN_NOTIFICATION_EMAIL:}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://www.nhx.finance,https://nhx.finance,https://admin.nhx.finance}
+  domain: ${APP_DOMAIN:localhost}
+  outbox:
+    enabled: true
+    poll-interval: 5s
+  otp:
+    expiry: 10m
+    max-attempts: 5
+    resend-cooldown: 60s
+    max-per-hour: 5
+    hash-pepper: ${OTP_HASH_PEPPER:local-dev-only-otp-pepper-change-in-production}
+  kyc:
+    allow-unscanned: ${ALLOW_UNSCANNED_KYC:false}
+    cleanup-enabled: true
+  mint:
+    minimum-amount-kes: 1000000.00
+    kes-to-token-rate: 1
+    network: ${APP_MINT_NETWORK:hedera-testnet}
+    payment-window: 24h
+    unknown-outcome-timeout: 15m
+    reconciliation-enabled: false
+    reconciliation-interval: 30s
+    payment-webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+  wallet:
+    challenge-ttl: 5m
+    mirror-node-url: ${HEDERA_MIRROR_NODE_URL:https://testnet.mirrornode.hedera.com}
+    max-challenges-per-hour: 10
+    mirror-network: ${HEDERA_MIRROR_NETWORK:hedera-testnet}
+
+storage:
+  local:
+    base-path: ${STORAGE_LOCAL_PATH:./target/kyc-storage}
+
+multisig:
+  api:
+    url: ${MULTISIG_API_URL:http://localhost:8082}
+  account-id: ${ACCOUNT_ID:}
+  network: ${MULTISIG_NETWORK:testnet}
+  key-list: []
+
+sdk:
+  url: ${SDK_URL:http://localhost:8081}
+  sdk-api-key: ${SDK_API_KEY:local-dev-sdk-key}
+  connect-timeout: 5s
+  read-timeout: 20s
+  status-path: /api/operations/{key}
+  idempotency-guaranteed: false
+
+management:
+  health:
+    mail:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
 
 logging:
+  pattern:
+    level: "%5p [traceId=%X{traceId:-}]"
   level:
     com.javaguy.nhx: INFO
     org.springframework.security: INFO

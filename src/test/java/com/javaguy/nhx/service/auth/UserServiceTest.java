@@ -1,12 +1,9 @@
 package com.javaguy.nhx.service.auth;
 
-import com.javaguy.nhx.exception.custom.ConflictException;
-import com.javaguy.nhx.exception.custom.KycNotVerifiedException;
 import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.ValidationException;
 import com.javaguy.nhx.model.dto.request.DetailsRequest;
 import com.javaguy.nhx.model.dto.request.UserProfileRequest;
-import com.javaguy.nhx.model.dto.request.WalletRequest;
 import com.javaguy.nhx.model.dto.response.UserProfileResponse;
 import com.javaguy.nhx.model.entity.User;
 import com.javaguy.nhx.model.entity.Wallet;
@@ -22,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -52,7 +50,7 @@ class UserServiceTest {
                 .id(userId)
                 .email("test@example.com")
                 .kycStatus(KycStatus.UNVERIFIED)
-                .createdAt(LocalDateTime.now())
+                .createdAt(Instant.now())
                 .build();
     }
 
@@ -81,66 +79,6 @@ class UserServiceTest {
 
         verify(userRepository, times(1)).findById(userId);
         verify(userRepository, never()).save(any(User.class));
-    }
-
-    @Test
-    void addWhitelistedWallet_Success() {
-        user.setKycStatus(KycStatus.VERIFIED);
-        WalletRequest request = new WalletRequest("0x123abc", "mainnet");
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(walletRepository.findByUserAndWalletAddress(any(User.class), anyString())).thenReturn(Optional.empty());
-        when(walletRepository.save(any(Wallet.class))).thenAnswer(invocation -> {
-            Wallet wallet = invocation.getArgument(0);
-            wallet.setId(UUID.randomUUID());
-            return wallet;
-        });
-
-        UUID walletId = userService.addWhitelistedWallet(userId, request);
-
-        assertNotNull(walletId);
-        verify(userRepository, times(1)).findById(userId);
-        verify(walletRepository, times(1)).findByUserAndWalletAddress(user, request.walletAddress());
-        verify(walletRepository, times(1)).save(any(Wallet.class));
-    }
-
-    @Test
-    void addWhitelistedWallet_UserNotFound_ThrowsResourceNotFoundException() {
-        WalletRequest request = new WalletRequest("0x123abc", "mainnet");
-        when(userRepository.findById(userId)).thenReturn(Optional.empty());
-
-        assertThrows(ResourceNotFoundException.class, () -> userService.addWhitelistedWallet(userId, request));
-
-        verify(userRepository, times(1)).findById(userId);
-        verify(walletRepository, never()).findByUserAndWalletAddress(any(User.class), anyString());
-        verify(walletRepository, never()).save(any(Wallet.class));
-    }
-
-    @Test
-    void addWhitelistedWallet_KycNotVerified_ThrowsKycNotVerifiedException() {
-        user.setKycStatus(KycStatus.PENDING);
-        WalletRequest request = new WalletRequest("0x123abc", "mainnet");
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-
-        assertThrows(KycNotVerifiedException.class, () -> userService.addWhitelistedWallet(userId, request));
-
-        verify(userRepository, times(1)).findById(userId);
-        verify(walletRepository, never()).findByUserAndWalletAddress(any(User.class), anyString());
-        verify(walletRepository, never()).save(any(Wallet.class));
-    }
-
-    @Test
-    void addWhitelistedWallet_WalletAlreadyWhitelisted_ThrowsConflictException() {
-        user.setKycStatus(KycStatus.VERIFIED);
-        WalletRequest request = new WalletRequest("0x123abc", "mainnet");
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(walletRepository.findByUserAndWalletAddress(any(User.class), anyString()))
-                .thenReturn(Optional.of(new Wallet()));
-
-        assertThrows(ConflictException.class, () -> userService.addWhitelistedWallet(userId, request));
-
-        verify(userRepository, times(1)).findById(userId);
-        verify(walletRepository, times(1)).findByUserAndWalletAddress(user, request.walletAddress());
-        verify(walletRepository, never()).save(any(Wallet.class));
     }
 
     @Test

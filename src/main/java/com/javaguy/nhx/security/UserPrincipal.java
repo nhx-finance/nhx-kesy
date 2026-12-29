@@ -10,15 +10,22 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Data
 @AllArgsConstructor
 public class UserPrincipal implements UserDetails {
+
     private UUID id;
     private String email;
     private String password;
     private Collection<? extends GrantedAuthority> authorities;
+    private boolean enabled;
+    private long tokenVersion;
+
+    public UserPrincipal(UUID id, String email, String password,
+                         Collection<? extends GrantedAuthority> authorities) {
+        this(id, email, password, authorities, true, 0L);
+    }
 
     public static UserPrincipal create(User user) {
         List<GrantedAuthority> authorities = new ArrayList<>(user.getRole().getAuthorities());
@@ -27,7 +34,9 @@ public class UserPrincipal implements UserDetails {
                 user.getId(),
                 user.getEmail(),
                 user.getPasswordHash(),
-                authorities
+                authorities,
+                user.isEnabled(),
+                user.getTokenVersion()
         );
     }
 
@@ -63,6 +72,6 @@ public class UserPrincipal implements UserDetails {
 
     @Override
     public boolean isEnabled() {
-        return true;
+        return enabled;
     }
 }

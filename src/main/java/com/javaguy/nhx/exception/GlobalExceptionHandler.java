@@ -1,310 +1,250 @@
 package com.javaguy.nhx.exception;
 
-import com.javaguy.nhx.model.dto.response.ErrorResponse;
+import com.javaguy.nhx.exception.custom.BaseException;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.BindException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
-import org.springframework.web.multipart.support.MissingServletRequestPartException;
-import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
-import com.javaguy.nhx.exception.custom.BadRequestException;
-import com.javaguy.nhx.exception.custom.UnauthorizedException;
-import com.javaguy.nhx.exception.custom.ForbiddenException;
-import com.javaguy.nhx.exception.custom.ConflictException;
-import com.javaguy.nhx.exception.custom.ValidationException;
-import com.javaguy.nhx.exception.custom.InternalServerException;
-import com.javaguy.nhx.exception.custom.KycNotVerifiedException;
-import com.javaguy.nhx.exception.custom.AccountDisabledException;
-import com.javaguy.nhx.exception.custom.BaseException;
-import com.javaguy.nhx.exception.custom.ServiceUnavailableException;
-import java.util.stream.Collectors;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-@ControllerAdvice
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+
+@RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    /**
-     * Helper method to create error response with consistent structure
-     */
-    private ErrorResponse buildErrorResponse(HttpStatus status, String title, String message, String path) {
-        return new ErrorResponse(status, title, message, path);
+    private final ProblemDetailWriter problemWriter;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GlobalExceptionHandler(org.springframework.beans.factory.ObjectProvider<ProblemDetailWriter> provider) {
+        this.problemWriter = provider.getIfAvailable(() -> new ProblemDetailWriter(null, java.time.Clock.systemUTC()));
     }
 
-    /**
-     * Helper method to log and return error response
-     */
-    private ResponseEntity<ErrorResponse> logAndRespond(HttpStatus status, String title, String message,
-            String path, Exception ex, boolean isError) {
-        if (isError) {
-            log.error("{}: {} | Path: {}", title, message, path, ex);
-        } else {
-            log.warn("{}: {} | Path: {}", title, message, path);
-        }
-        ErrorResponse errorResponse = buildErrorResponse(status, title, message, path);
-        return new ResponseEntity<>(errorResponse, status);
-    }
-
-    // ==================== Custom Application Exceptions ====================
-
-    @ExceptionHandler(ResourceNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleResourceNotFoundException(ResourceNotFoundException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage() : "The requested resource was not found";
-        return logAndRespond(HttpStatus.NOT_FOUND, "Resource Not Found", message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(BadRequestException.class)
-    public ResponseEntity<ErrorResponse> handleBadRequestException(BadRequestException ex, HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage() : "The request contains invalid data";
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Bad Request", message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(UnauthorizedException.class)
-    public ResponseEntity<ErrorResponse> handleUnauthorizedException(UnauthorizedException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "Authentication credentials are missing or invalid";
-        return logAndRespond(HttpStatus.UNAUTHORIZED, "Unauthorized", message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(ForbiddenException.class)
-    public ResponseEntity<ErrorResponse> handleForbiddenException(ForbiddenException ex, HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "You do not have permission to access this resource";
-        return logAndRespond(HttpStatus.FORBIDDEN, "Forbidden", message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(ConflictException.class)
-    public ResponseEntity<ErrorResponse> handleConflictException(ConflictException ex, HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage() : "The request conflicts with existing data";
-        return logAndRespond(HttpStatus.CONFLICT, "Conflict", message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(ValidationException.class)
-    public ResponseEntity<ErrorResponse> handleValidationException(ValidationException ex, HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage() : "Validation failed for the provided data";
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Validation Error", message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(InternalServerException.class)
-    public ResponseEntity<ErrorResponse> handleInternalServerException(InternalServerException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage() : "An internal server error occurred";
-        return logAndRespond(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", message,
-                request.getRequestURI(), ex, true);
-    }
-
-    @ExceptionHandler(KycNotVerifiedException.class)
-    public ResponseEntity<ErrorResponse> handleKycNotVerifiedException(KycNotVerifiedException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "Your KYC verification is pending or has not been completed. Please complete KYC to proceed.";
-        return logAndRespond(HttpStatus.BAD_REQUEST, "KYC Verification Required", message, request.getRequestURI(), ex,
-                false);
-    }
-
-    @ExceptionHandler(AccountDisabledException.class)
-    public ResponseEntity<ErrorResponse> handleAccountDisabledException(AccountDisabledException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "Your account has been disabled. Please contact support for assistance.";
-        return logAndRespond(HttpStatus.FORBIDDEN, "Account Disabled", message, request.getRequestURI(), ex, false);
+    public GlobalExceptionHandler(ProblemDetailWriter problemWriter) {
+        this.problemWriter = problemWriter;
     }
 
     @ExceptionHandler(BaseException.class)
-    public ResponseEntity<ErrorResponse> handleBaseException(BaseException ex, HttpServletRequest request) {
-        String title = ex.getStatus().getReasonPhrase();
-        String message = ex.getMessage() != null ? ex.getMessage() : "An error occurred while processing your request";
-        return logAndRespond(ex.getStatus(), title, message, request.getRequestURI(), ex, false);
-    }
-
-    @ExceptionHandler(ServiceUnavailableException.class)
-    public ResponseEntity<ErrorResponse> handleServiceUnavailableException(ServiceUnavailableException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "The service is temporarily unavailable. Please try again later.";
-        return logAndRespond(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", message, request.getRequestURI(),
-                ex, true);
-    }
-
-    // ==================== Spring & Jakarta Validation Exceptions
-    // ====================
-
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ErrorResponse> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
-            HttpServletRequest request) {
-        String errorMessage = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> error.getField() + ": " + error.getDefaultMessage())
-                .collect(Collectors.joining("; "));
-
-        if (errorMessage.isEmpty()) {
-            errorMessage = "One or more fields have validation errors";
+    public ResponseEntity<ProblemDetail> handleBaseException(BaseException ex, HttpServletRequest request) {
+        HttpStatus status = ex.getStatus();
+        String detail = status.is5xxServerError() ? defaultDetail(status) : safeMessage(ex, defaultDetail(status));
+        if (status.is5xxServerError()) {
+            log.error("Server exception code={} path={}", ex.getCode(), path(request), ex);
+        } else {
+            log.warn("Request rejected code={} status={} path={}", ex.getCode(), status.value(), path(request));
         }
-
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Validation Error", errorMessage, request.getRequestURI(), ex,
-                false);
+        return respond(status, ex.getCode(), status.getReasonPhrase(), detail, request, null);
     }
 
-    @ExceptionHandler(MissingServletRequestPartException.class)
-    public ResponseEntity<ErrorResponse> handleMissingServletRequestPart(MissingServletRequestPartException ex,
-            HttpServletRequest request) {
-        String partName = ex.getRequestPartName() != null ? ex.getRequestPartName() : "required part";
-        String errorMessage = "Missing required file part: " + partName;
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Validation Error", errorMessage, request.getRequestURI(), ex,
-                false);
+    @ExceptionHandler({MethodArgumentNotValidException.class, BindException.class})
+    public ResponseEntity<ProblemDetail> handleBindingException(Exception ex, HttpServletRequest request) {
+        List<FieldError> fieldErrors = ex instanceof MethodArgumentNotValidException manve
+                ? manve.getBindingResult().getFieldErrors()
+                : ((BindException) ex).getBindingResult().getFieldErrors();
+        List<Map<String, String>> errors = fieldErrors.stream()
+                .map(error -> Map.of(
+                        "field", error.getField(),
+                        "code", error.getCode() != null ? error.getCode() : "INVALID",
+                        "message", error.getDefaultMessage() != null ? error.getDefaultMessage() : "Invalid value"))
+                .toList();
+        return respond(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Validation failed",
+                "One or more fields have validation errors", request, errors);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
-    public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException ex,
-            HttpServletRequest request) {
-        String errorMessage = ex.getConstraintViolations().stream()
-                .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
-                .collect(Collectors.joining("; "));
+    public ResponseEntity<ProblemDetail> handleConstraintViolation(ConstraintViolationException ex,
+                                                                    HttpServletRequest request) {
+        List<Map<String, String>> errors = ex.getConstraintViolations().stream()
+                .map(v -> Map.of(
+                        "field", v.getPropertyPath().toString(),
+                        "code", v.getConstraintDescriptor() != null
+                                ? v.getConstraintDescriptor().getAnnotation().annotationType().getSimpleName() : "INVALID",
+                        "message", v.getMessage()))
+                .toList();
+        return respond(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Validation failed",
+                "One or more parameters failed validation", request, errors);
+    }
 
-        if (errorMessage.isEmpty()) {
-            errorMessage = "A constraint violation occurred";
-        }
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ProblemDetail> handleMethodValidation(HandlerMethodValidationException ex,
+                                                                HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Validation failed",
+                "One or more request parameters failed validation", request, null);
+    }
 
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Constraint Violation", errorMessage, request.getRequestURI(), ex,
-                false);
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ProblemDetail> handleMissingPart(MissingServletRequestPartException ex,
+                                                           HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "MISSING_REQUEST_PART", "Missing request part",
+                "Missing required request part: " + ex.getRequestPartName(), request, null);
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
-    public ResponseEntity<ErrorResponse> handleMissingServletRequestParameter(
-            MissingServletRequestParameterException ex, HttpServletRequest request) {
-        String message = String.format("Required parameter '%s' (type: %s) is missing", ex.getParameterName(),
-                ex.getParameterType());
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Missing Parameter", message, request.getRequestURI(), ex, false);
+    public ResponseEntity<ProblemDetail> handleMissingParameter(MissingServletRequestParameterException ex,
+                                                                HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "MISSING_PARAMETER", "Missing parameter",
+                "Required parameter '" + ex.getParameterName() + "' is missing", request, null);
     }
-
-    // ==================== HTTP Method & Media Type Exceptions ====================
-
-    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
-    public ResponseEntity<ErrorResponse> handleHttpRequestMethodNotSupported(HttpRequestMethodNotSupportedException ex,
-            HttpServletRequest request) {
-        String message = String.format("HTTP method '%s' is not supported for this endpoint", ex.getMethod());
-        return logAndRespond(HttpStatus.METHOD_NOT_ALLOWED, "Method Not Allowed", message, request.getRequestURI(), ex,
-                false);
-    }
-
-    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
-    public ResponseEntity<ErrorResponse> handleHttpMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex,
-            HttpServletRequest request) {
-        String message = String.format("Content-Type '%s' is not supported. Supported types: %s",
-                ex.getContentType(), ex.getSupportedMediaTypes());
-        return logAndRespond(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type", message,
-                request.getRequestURI(), ex, false);
-    }
-
-    // ==================== Request/Response Parsing Exceptions ====================
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ErrorResponse> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
-            HttpServletRequest request) {
-        String message = "Malformed JSON request body. Please ensure the JSON is valid and well-formed.";
-        Throwable cause = ex.getCause();
-        if (cause != null && cause.getMessage() != null) {
-            message += " Details: " + cause.getMessage();
-        }
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Invalid Request Format", message, request.getRequestURI(), ex,
-                false);
+    public ResponseEntity<ProblemDetail> handleUnreadable(HttpMessageNotReadableException ex,
+                                                          HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "Malformed request",
+                "Request body is missing or malformed", request, null);
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    public ResponseEntity<ErrorResponse> handleMethodArgumentTypeMismatch(MethodArgumentTypeMismatchException ex,
-            HttpServletRequest request) {
-        String expectedType = ex.getRequiredType() != null ? ex.getRequiredType().getSimpleName() : "unknown";
-        String message = String.format("Parameter '%s' has invalid value '%s'. Expected type: %s (e.g., '%s')",
-                ex.getName(), ex.getValue(), expectedType, getExampleValue(expectedType));
-        return logAndRespond(HttpStatus.BAD_REQUEST, "Invalid Parameter Type", message, request.getRequestURI(), ex,
-                false);
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                                            HttpServletRequest request) {
+        String expected = ex.getRequiredType() != null ? ex.getRequiredType().getSimpleName() : "valid value";
+        return respond(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "Invalid parameter",
+                "Parameter '" + ex.getName() + "' must be a " + expected, request, null);
     }
 
-    // ==================== Security Exceptions ====================
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ProblemDetail> handleMaxUploadSize(MaxUploadSizeExceededException ex,
+                                                             HttpServletRequest request) {
+        return respond(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Payload too large",
+                "Uploaded file or request exceeds the maximum allowed size", request, null);
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ProblemDetail> handleMultipart(MultipartException ex, HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "MALFORMED_MULTIPART", "Invalid multipart request",
+                "The multipart upload could not be processed", request, null);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex,
+                                                                  HttpServletRequest request) {
+        return respond(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Method not allowed",
+                "HTTP method " + ex.getMethod() + " is not supported for this endpoint", request, null);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMediaType(HttpMediaTypeNotSupportedException ex,
+                                                         HttpServletRequest request) {
+        return respond(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "Unsupported media type",
+                "Request content type is not supported", request, null);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ProblemDetail> handleNoResource(NoResourceFoundException ex, HttpServletRequest request) {
+        return respond(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "Resource not found",
+                "The requested resource was not found", request, null);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ProblemDetail> handleDataIntegrity(DataIntegrityViolationException ex,
+                                                             HttpServletRequest request) {
+        String sqlState = findSqlState(ex);
+        HttpStatus status = "23502".equals(sqlState) ? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
+        String code = switch (sqlState == null ? "" : sqlState) {
+            case "23505" -> "DUPLICATE_RESOURCE";
+            case "23503" -> "FOREIGN_KEY_VIOLATION";
+            case "23502" -> "MISSING_REQUIRED_FIELD";
+            default -> "DATA_INTEGRITY_VIOLATION";
+        };
+        log.warn("Database constraint violation sqlState={} path={}", sqlState, path(request));
+        return respond(status, code, status.getReasonPhrase(), "The request conflicts with existing data constraints",
+                request, null);
+    }
+
+    @ExceptionHandler({OptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<ProblemDetail> handleOptimisticLock(Exception ex, HttpServletRequest request) {
+        log.warn("Concurrent modification conflict path={}", path(request));
+        return respond(HttpStatus.CONFLICT, "CONCURRENT_MODIFICATION", "Concurrent update",
+                "The resource was modified by another request; reload and retry", request, null);
+    }
 
     @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<ErrorResponse> handleAccessDeniedException(AccessDeniedException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "You do not have permission to access this resource";
-        return logAndRespond(HttpStatus.FORBIDDEN, "Access Denied", message, request.getRequestURI(), ex, false);
+    public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        return respond(HttpStatus.FORBIDDEN, "FORBIDDEN", "Forbidden",
+                "You do not have permission to access this resource", request, null);
     }
 
     @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<ErrorResponse> handleAuthenticationException(AuthenticationException ex,
-            HttpServletRequest request) {
-        String message = ex.getMessage() != null ? ex.getMessage()
-                : "Authentication failed. Please provide valid credentials.";
-        return logAndRespond(HttpStatus.UNAUTHORIZED, "Authentication Failed", message, request.getRequestURI(), ex,
-                false);
+    public ResponseEntity<ProblemDetail> handleAuthentication(AuthenticationException ex, HttpServletRequest request) {
+        return respond(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Unauthorized",
+                "Authentication credentials are missing or invalid", request, null);
     }
 
-    // ==================== Database Exceptions ====================
-
-    @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<ErrorResponse> handleDataIntegrityViolation(DataIntegrityViolationException ex,
-            HttpServletRequest request) {
-        String message = "Data integrity violation. This could be a duplicate entry or a foreign key constraint violation.";
-
-        String exceptionMessage = ex.getMessage();
-        if (exceptionMessage != null) {
-            if (exceptionMessage.contains("Unique constraint")) {
-                message = "This record already exists. Please use a unique value.";
-            } else if (exceptionMessage.contains("Foreign key constraint")) {
-                message = "Cannot perform this operation due to related records in the system.";
-            } else if (exceptionMessage.contains("NOT NULL constraint")) {
-                message = "One or more required fields are missing.";
-            }
-        }
-
-        return logAndRespond(HttpStatus.CONFLICT, "Data Integrity Violation", message, request.getRequestURI(), ex,
-                false);
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ProblemDetail> handleIllegalArgument(IllegalArgumentException ex,
+                                                               HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Invalid request",
+                "A request parameter or value is invalid", request, null);
     }
 
-    // ==================== Fallback Exception Handler ====================
-
-    /**
-     * Catch-all handler for any uncaught exceptions
-     */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handleAllUncaughtException(Exception ex, HttpServletRequest request) {
-        log.error("Uncaught Exception: {} | Message: {} | Path: {}",
-                ex.getClass().getName(), ex.getMessage(), request.getRequestURI(), ex);
-
-        String message = "An unexpected error occurred. Please try again later or contact support if the problem persists.";
-        return logAndRespond(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", message,
-                request.getRequestURI(), ex, true);
+    public ResponseEntity<ProblemDetail> handleAllUncaughtException(Exception ex, HttpServletRequest request) {
+        log.error("Unhandled exception path={} type={}", path(request), ex.getClass().getName(), ex);
+        return respond(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error",
+                defaultDetail(HttpStatus.INTERNAL_SERVER_ERROR), request, null);
     }
 
-    // ==================== Utility Methods ====================
+    private ResponseEntity<ProblemDetail> respond(HttpStatus status, String code, String title, String detail,
+                                                   HttpServletRequest request, Object errors) {
+        ProblemDetail problem = problemWriter.build(status, code, detail, path(request));
+        problem.setTitle(title);
+        if (errors != null) {
+            problem.setProperty("errors", errors);
+        }
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .header(ProblemDetailWriter.TRACE_HEADER, problemWriter.currentTraceId())
+                .body(problem);
+    }
 
-    /**
-     * Returns an example value for a given type for error messages
-     */
-    private String getExampleValue(String type) {
-        return switch (type) {
-            case "Integer", "int" -> "123";
-            case "Long", "long" -> "123456789";
-            case "Double", "double", "Float", "float" -> "123.45";
-            case "Boolean", "boolean" -> "true";
-            case "LocalDate" -> "2025-11-23";
-            case "LocalDateTime" -> "2025-11-23T10:30:00";
-            case "UUID" -> "550e8400-e29b-41d4-a716-446655440000";
-            default -> type.toLowerCase();
-        };
+    private String defaultDetail(HttpStatus status) {
+        return status.is5xxServerError()
+                ? "An unexpected error occurred. Please try again later."
+                : status.getReasonPhrase();
+    }
+
+    private String safeMessage(Exception ex, String fallback) {
+        return ex.getMessage() != null && !ex.getMessage().isBlank() ? ex.getMessage() : fallback;
+    }
+
+    private String path(HttpServletRequest request) {
+        return request.getRequestURI();
+    }
+
+    private String findSqlState(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SQLException sqlException) {
+                return sqlException.getSQLState();
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 }

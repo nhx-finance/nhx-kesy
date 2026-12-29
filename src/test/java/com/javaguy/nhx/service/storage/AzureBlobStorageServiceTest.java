@@ -1,163 +1,163 @@
 package com.javaguy.nhx.service.storage;
 
+import com.azure.core.http.rest.Response;
+import com.azure.core.util.Context;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
-import com.azure.storage.blob.models.BlobHttpHeaders;
+import com.azure.storage.blob.models.BlobProperties;
+import com.azure.storage.blob.models.BlobStorageException;
+import com.azure.storage.blob.models.BlockBlobItem;
+import com.azure.storage.blob.options.BlobParallelUploadOptions;
+import com.azure.storage.blob.sas.BlobServiceSasSignatureValues;
+import com.azure.storage.blob.specialized.BlobInputStream;
+import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.StorageException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.web.multipart.MultipartFile;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-import org.mockito.ArgumentCaptor;
 
 @ExtendWith(MockitoExtension.class)
 class AzureBlobStorageServiceTest {
 
-    @Mock
-    private BlobContainerClient blobContainerClient;
-    @Mock
-    private BlobClient blobClient;
+    @Mock private BlobContainerClient blobContainerClient;
+    @Mock private BlobClient blobClient;
 
-    @InjectMocks
-    private AzureBlobStorageService azureBlobStorageService;
-
-    private String folder = "test-folder";
-    private String fileName = "test-file.txt";
-    private String blobUrl = "http://mockurl.com/test-folder/test-file.txt";
-    private byte[] fileContent = "Hello, World!".getBytes();
-    private MultipartFile mockMultipartFile;
+    private Clock clock;
+    private AzureBlobStorageService service;
+    private final String objectKey = "kyc/case-1/sub-1/front-uuid.png";
 
     @BeforeEach
     void setUp() {
-        mockMultipartFile = new MockMultipartFile(
-                "file", fileName, "text/plain", fileContent);
-
-        lenient().when(blobContainerClient.getBlobClient(anyString())).thenReturn(blobClient);
-        lenient().when(blobClient.getBlobUrl()).thenReturn(blobUrl);
+        clock = Clock.fixed(Instant.parse("2026-06-15T12:00:00Z"), ZoneOffset.UTC);
+        service = new AzureBlobStorageService(blobContainerClient, clock);
+        lenient().when(blobContainerClient.getBlobClient(objectKey)).thenReturn(blobClient);
     }
 
     @Test
-    void store_Success() throws IOException {
-        doNothing().when(blobClient).upload(any(InputStream.class), anyLong(), eq(true));
-        doNothing().when(blobClient).setHttpHeaders(any(BlobHttpHeaders.class));
+    void storeUploadsOnceWithHeadersAndNoOverwriteConditionAndReturnsObjectKeyNotUrl() {
+        byte[] content = "png-bytes".getBytes();
+        BlockBlobItem item = mock(BlockBlobItem.class);
+        when(item.getETag()).thenReturn("etag-123");
+        Response<BlockBlobItem> response = mock(Response.class);
+        when(response.getValue()).thenReturn(item);
 
-        String resultUrl = azureBlobStorageService.store(folder, mockMultipartFile);
+        when(blobClient.uploadWithResponse(any(BlobParallelUploadOptions.class), eq(Context.NONE)))
+                .thenReturn(response);
 
-        assertEquals(blobUrl, resultUrl);
-        verify(blobContainerClient, times(1)).getBlobClient(anyString());
-        verify(blobClient, times(1)).upload(any(InputStream.class), eq((long) fileContent.length), eq(true));
-        verify(blobClient, times(1)).setHttpHeaders(any(BlobHttpHeaders.class));
+        StoredObject stored = service.store(objectKey, new ByteArrayInputStream(content), content.length,
+                "image/png", "abc123");
+
+        assertEquals(objectKey, stored.objectKey());
+        assertEquals(content.length, stored.sizeBytes());
+        assertEquals("etag-123", stored.etag());
+        assertNotEquals(blobClient.getBlobUrl(), stored.objectKey());
+
+        ArgumentCaptor<BlobParallelUploadOptions> captor = ArgumentCaptor.forClass(BlobParallelUploadOptions.class);
+        verify(blobClient, times(1)).uploadWithResponse(captor.capture(), eq(Context.NONE));
+        BlobParallelUploadOptions options = captor.getValue();
+        assertEquals("image/png", options.getHeaders().getContentType());
+        assertEquals("attachment", options.getHeaders().getContentDisposition());
+        assertEquals("*", options.getRequestConditions().getIfNoneMatch());
+        assertEquals(content.length, options.getLength());
+
+        verify(blobClient, never()).setHttpHeaders(any());
+        verify(blobClient, never()).upload(any(java.io.InputStream.class), anyLong(), anyBoolean());
     }
 
     @Test
-    void store_FileWithoutExtension_Success() throws IOException {
-        MultipartFile fileWithoutExtension = new MockMultipartFile(
-                "file", "noextension", "text/plain", fileContent);
-        String expectedBlobNamePattern = folder + "/" + "[a-fA-F0-9\\-]+";
+    void storeFailureThrowsStorageExceptionWithoutLeakingBlobUrl() {
+        when(blobClient.uploadWithResponse(any(BlobParallelUploadOptions.class), any()))
+                .thenThrow(new RuntimeException("network down https://secret.blob.core.windows.net/container"));
 
-        when(blobContainerClient.getBlobClient(argThat(s -> s.matches(expectedBlobNamePattern))))
-                .thenReturn(blobClient);
-        doNothing().when(blobClient).upload(any(InputStream.class), anyLong(), eq(true));
-        doNothing().when(blobClient).setHttpHeaders(any(BlobHttpHeaders.class));
+        StorageException ex = assertThrows(StorageException.class, () -> service.store(
+                objectKey, new ByteArrayInputStream(new byte[]{1, 2}), 2, "image/png", "hash"));
 
-        String resultUrl = azureBlobStorageService.store(folder, fileWithoutExtension);
-
-        assertEquals(blobUrl, resultUrl);
-        verify(blobContainerClient, times(1)).getBlobClient(argThat(s -> s.matches(expectedBlobNamePattern)));
-        verify(blobClient, times(1)).upload(any(InputStream.class), eq((long) fileContent.length), eq(true));
-        verify(blobClient, times(1)).setHttpHeaders(any(BlobHttpHeaders.class));
+        assertEquals(503, ex.getStatus().value());
+        assertFalse(ex.getMessage().contains("https://"));
+        assertFalse(ex.getMessage().contains("secret"));
     }
 
     @Test
-    void store_ExceptionDuringUpload_ThrowsStorageException() throws IOException {
-        doThrow(RuntimeException.class).when(blobClient).upload(any(InputStream.class), anyLong(), eq(true));
+    void deleteIsIdempotentAndUsesDeleteIfExists() {
+        when(blobClient.deleteIfExists()).thenReturn(true, false);
 
-        assertThrows(StorageException.class, () -> azureBlobStorageService.store(folder, mockMultipartFile));
+        assertDoesNotThrow(() -> service.delete(objectKey));
+        assertDoesNotThrow(() -> service.delete(objectKey));
 
-        verify(blobContainerClient, times(1)).getBlobClient(anyString());
-        verify(blobClient, times(1)).upload(any(InputStream.class), eq((long) fileContent.length), eq(true));
-        verify(blobClient, never()).setHttpHeaders(any(BlobHttpHeaders.class));
-    }
-
-    @Test
-    void delete_BlobExists_Success() {
-        when(blobClient.exists()).thenReturn(true);
-        doNothing().when(blobClient).delete();
-
-        azureBlobStorageService.delete(folder, fileName);
-
-        verify(blobContainerClient, times(1)).getBlobClient(anyString());
-        verify(blobClient, times(1)).exists();
-        verify(blobClient, times(1)).delete();
-    }
-
-    @Test
-    void delete_BlobDoesNotExist_LogsWarningAndNoDeletion() {
-        when(blobClient.exists()).thenReturn(false);
-
-        azureBlobStorageService.delete(folder, fileName);
-
-        verify(blobContainerClient, times(1)).getBlobClient(anyString());
-        verify(blobClient, times(1)).exists();
+        verify(blobClient, times(2)).deleteIfExists();
+        verify(blobClient, never()).exists();
         verify(blobClient, never()).delete();
     }
 
     @Test
-    void download_Success() {
-        when(blobClient.exists()).thenReturn(true);
-        doAnswer(invocation -> {
-            ByteArrayOutputStream outputStream = invocation.getArgument(0);
-            outputStream.write(fileContent);
-            return null;
-        }).when(blobClient).downloadStream(any(ByteArrayOutputStream.class));
+    void openStreamsInputStreamWithoutBufferingIntoBytes() {
+        BlobProperties props = mock(BlobProperties.class);
+        when(props.getContentType()).thenReturn("image/png");
+        when(props.getBlobSize()).thenReturn(12345L);
+        when(blobClient.getProperties()).thenReturn(props);
+        BlobInputStream stream = mock(BlobInputStream.class);
+        when(blobClient.openInputStream()).thenReturn(stream);
 
-        byte[] downloadedBytes = azureBlobStorageService.download(folder, fileName);
+        StorageObjectContent content = service.open(objectKey);
 
-        assertNotNull(downloadedBytes);
-        assertArrayEquals(fileContent, downloadedBytes);
-        verify(blobContainerClient, times(1)).getBlobClient(anyString());
-        verify(blobClient, times(1)).exists();
-        verify(blobClient, times(1)).downloadStream(any(ByteArrayOutputStream.class));
+        assertSame(stream, content.content());
+        assertEquals("image/png", content.contentType());
+        assertEquals(12345L, content.sizeBytes());
+        verify(blobClient, never()).downloadStream(any());
     }
 
     @Test
-    void download_BlobDoesNotExist_ThrowsStorageException() {
-        when(blobClient.exists()).thenReturn(false);
+    void openMissingBlobThrows404ResourceNotFound() {
+        BlobStorageException bse = mock(BlobStorageException.class);
+        when(bse.getStatusCode()).thenReturn(404);
+        when(blobClient.getProperties()).thenThrow(bse);
 
-        assertThrows(StorageException.class, () -> azureBlobStorageService.download(folder, fileName));
-
-        verify(blobContainerClient, times(1)).getBlobClient(anyString());
-        verify(blobClient, times(1)).exists();
-        verify(blobClient, never()).downloadStream(any(ByteArrayOutputStream.class));
+        ResourceNotFoundException ex = assertThrows(ResourceNotFoundException.class,
+                () -> service.open(objectKey));
+        assertEquals(404, ex.getStatus().value());
+        verify(blobClient, never()).openInputStream();
     }
 
     @Test
-    void store_NullContentType_UsesDefault() throws IOException {
-        MultipartFile fileWithNullContentType = new MockMultipartFile(
-                "file", fileName, null, fileContent);
+    void createReadUrlGeneratesReadOnlySasWithCappedTtlAndNeverReturnsBareUrl() {
+        when(blobClient.getBlobUrl()).thenReturn("https://acct.blob.core.windows.net/container/kyc/key");
+        when(blobClient.generateSas(any(BlobServiceSasSignatureValues.class)))
+                .thenReturn("sv=2024-08-04&se=mock&sig=signature");
 
-        doNothing().when(blobClient).upload(any(InputStream.class), anyLong(), eq(true));
-        ArgumentCaptor<BlobHttpHeaders> headersCaptor = ArgumentCaptor.forClass(BlobHttpHeaders.class);
-        doNothing().when(blobClient).setHttpHeaders(headersCaptor.capture());
+        Optional<URI> shortTtl = service.createReadUrl(objectKey, Duration.ofMinutes(2), "doc.png");
+        assertTrue(shortTtl.isPresent());
+        assertTrue(shortTtl.get().toString().startsWith("https://acct.blob.core.windows.net/container/kyc/key?"));
+        assertTrue(shortTtl.get().toString().contains("sig=signature"));
 
-        azureBlobStorageService.store(folder, fileWithNullContentType);
+        ArgumentCaptor<BlobServiceSasSignatureValues> sasCaptor =
+                ArgumentCaptor.forClass(BlobServiceSasSignatureValues.class);
+        verify(blobClient, times(1)).generateSas(sasCaptor.capture());
+        BlobServiceSasSignatureValues values = sasCaptor.getValue();
+        assertEquals(OffsetDateTime.of(2026, 6, 15, 12, 2, 0, 0, ZoneOffset.UTC), values.getExpiryTime());
+        assertTrue(values.getPermissions().contains("r"));
+        assertTrue(values.getContentDisposition().startsWith("attachment"));
 
-        assertEquals("application/octet-stream", headersCaptor.getValue().getContentType());
-        verify(blobClient, times(1)).setHttpHeaders(any(BlobHttpHeaders.class));
+        service.createReadUrl(objectKey, Duration.ofHours(1), null);
+        ArgumentCaptor<BlobServiceSasSignatureValues> secondCaptor =
+                ArgumentCaptor.forClass(BlobServiceSasSignatureValues.class);
+        verify(blobClient, times(2)).generateSas(secondCaptor.capture());
+        assertEquals(OffsetDateTime.of(2026, 6, 15, 12, 5, 0, 0, ZoneOffset.UTC),
+                secondCaptor.getValue().getExpiryTime());
     }
 }

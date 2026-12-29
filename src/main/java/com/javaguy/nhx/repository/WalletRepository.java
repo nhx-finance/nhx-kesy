@@ -14,4 +14,5 @@ public interface WalletRepository extends JpaRepository<Wallet, UUID> {
     List<Wallet> findByUser(User user);
     Optional<Wallet> findByUserAndWalletAddress(User user, String walletAddress);
     Optional<Wallet> findByWalletAddress(String walletAddress);
+    Optional<Wallet> findByWalletAddressAndNetwork(String walletAddress, String network);
 }

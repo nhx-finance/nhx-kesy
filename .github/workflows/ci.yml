@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Clean verify (unit + PostgreSQL Testcontainers tests)
+        run: ./mvnw -B clean verify
+
+      - name: Upload app jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-app-jar
+          path: target/nhx-*.jar
+          if-no-files-found: error
+
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ github.run_attempt }}
+          path: |
+            target/surefire-reports/
+            target/site/jacoco/
+          if-no-files-found: ignore
+
+  dev-startup-smoke:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Download verified jar
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-app-jar
+          path: target
+
+      - name: Start local Postgres and MailHog
+        run: docker compose up -d --wait postgres mailhog
+
+      - name: Start application with documented dev defaults
+        run: |
+          SPRING_PROFILES_ACTIVE=dev SERVER_PORT=18080 DB_HOST=127.0.0.1 DB_PORT=5433 \
+            nohup java -jar target/nhx-*.jar > dev-startup.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/actuator/health | grep -q '"status":"UP"'; then
+              echo "Application healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -n 200 dev-startup.log
+          exit 1
+
+      - name: Verify public health and protected API contract
+        run: |
+          code=$(curl -s -o /tmp/unauth.json -w '%{http_code}' http://127.0.0.1:18080/api/user)
+          test "$code" = "401"
+          grep -q '"code"' /tmp/unauth.json
+          grep -q '"traceId"' /tmp/unauth.json
+          curl -fsS http://127.0.0.1:18080/v3/api-docs > /dev/null
+
+      - name: Capture logs and clean up
+        if: always()
+        run: |
+          if [ -f app.pid ] && kill -0 "$(cat app.pid)" 2>/dev/null; then
+            kill "$(cat app.pid)" || true
+          fi
+          if [ -f dev-startup.log ]; then tail -n 120 dev-startup.log; fi
+          docker compose down -v || true

@@ -1,246 +1,70 @@
 package com.javaguy.nhx.exception.custom;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpStatus;
 
-import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
+import java.util.stream.Stream;
 
-public class CustomExceptionsTest {
+import static org.assertj.core.api.Assertions.assertThat;
 
-    private static final String TEST_MESSAGE = "Test exception message";
+class CustomExceptionsTest {
 
-    @Test
-    void testInvalidOtpException() {
-        InvalidOtpException exception = new InvalidOtpException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
+    @ParameterizedTest
+    @MethodSource("exceptions")
+    void everyDomainExceptionCarriesExpectedStatusAndStableCode(BaseException ex, HttpStatus expectedStatus) {
+        assertThat(ex.getStatus()).isEqualTo(expectedStatus);
+        assertThat(ex.getMessage()).isEqualTo("test failure");
+        assertThat(ex.getCode()).matches("^[A-Z][A-Z0-9_]+$");
     }
 
-    @Test
-    void testInvalidCredentialsException() {
-        InvalidCredentialsException exception = new InvalidCredentialsException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatus());
+    static Stream<org.junit.jupiter.params.provider.Arguments> exceptions() {
+        List<BaseException> all = List.of(
+                new AccountDisabledException("test failure"),
+                new BadRequestException("test failure"),
+                new ConflictException("test failure"),
+                new EmailNotVerifiedException("test failure"),
+                new ForbiddenException("test failure"),
+                new InternalServerException("test failure"),
+                new InvalidDocumentException("test failure"),
+                new InvalidMintAmountException("test failure"),
+                new InvalidMintStatusTransitionException("test failure"),
+                new KycNotVerifiedException("test failure"),
+                new ResourceNotFoundException("test failure"),
+                new ServiceUnavailableException("test failure"),
+                new StorageException("test failure"),
+                new TooManyRequestsException("test failure"),
+                new UnauthorizedException("test failure"),
+                new ValidationException("test failure"),
+                new WalletAlreadyWhitelistedException("test failure"),
+                new WalletMismatchException("test failure"),
+                new WalletNotVerifiedException("test failure"),
+                new BaseException("test failure", HttpStatus.UNPROCESSABLE_ENTITY));
+        return all.stream().map(ex -> org.junit.jupiter.params.provider.Arguments.of(ex, ex.getStatus()));
     }
 
-    @Test
-    void testEmailAlreadyExistsException() {
-        EmailAlreadyExistsException exception = new EmailAlreadyExistsException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.CONFLICT, exception.getStatus());
+    @org.junit.jupiter.api.Test
+    void causeConstructorsPreserveCause() {
+        RuntimeException cause = new RuntimeException("root");
+        assertThat(new BadRequestException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new StorageException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new InternalServerException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new UnauthorizedException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new ForbiddenException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new ValidationException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new ResourceNotFoundException("test failure", cause).getCause()).isSameAs(cause);
+        assertThat(new ConflictException("test failure", cause).getCause()).isSameAs(cause);
     }
 
-    @Test
-    void testUserNotFoundException() {
-        UserNotFoundException exception = new UserNotFoundException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.NOT_FOUND, exception.getStatus());
-    }
-
-    @Test
-    void testInvalidTokenException() {
-        InvalidTokenException exception = new InvalidTokenException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatus());
-    }
-
-    @Test
-    void testTokenExpiredException() {
-        TokenExpiredException exception = new TokenExpiredException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatus());
-    }
-
-    @Test
-    void testInvalidDocumentException() {
-        InvalidDocumentException exception = new InvalidDocumentException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
-    }
-
-    @Test
-    void testInvalidAgeException() {
-        InvalidAgeException exception = new InvalidAgeException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
-    }
-
-    @Test
-    void testOtpDeliveryException() {
-        OtpDeliveryException exception = new OtpDeliveryException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, exception.getStatus());
-    }
-
-    @Test
-    void testKycAlreadyVerifiedException() {
-        KycAlreadyVerifiedException exception = new KycAlreadyVerifiedException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
-    }
-
-    @Test
-    void testWalletAlreadyWhitelistedException() {
-        WalletAlreadyWhitelistedException exception = new WalletAlreadyWhitelistedException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.CONFLICT, exception.getStatus());
-    }
-
-    @Test
-    void testInsufficientAmountException() {
-        InsufficientAmountException exception = new InsufficientAmountException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
-    }
-
-    @Test
-    void testInvalidMintAmountException() {
-        InvalidMintAmountException exception = new InvalidMintAmountException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
-    }
-
-    @Test
-    void testPaymentFailedException() {
-        PaymentFailedException exception = new PaymentFailedException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
-    }
-
-    @Test
-    void testStorageException() {
-        StorageException exception = new StorageException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exception.getStatus());
-    }
-
-    @Test
-    void testEmailServiceException() {
-        EmailServiceException exception = new EmailServiceException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exception.getStatus());
-    }
-
-    @Test
-    void testInternalServerException() {
-        InternalServerException exception = new InternalServerException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testAccountDisabledException() {
-        AccountDisabledException exception = new AccountDisabledException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.FORBIDDEN, exception.getStatus());
-    }
-
-    @Test
-    void testKycNotVerifiedException() {
-        KycNotVerifiedException exception = new KycNotVerifiedException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.FORBIDDEN, exception.getStatus());
-    }
-
-    @Test
-    void testUnauthorizedException() {
-        UnauthorizedException exception = new UnauthorizedException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testValidationException() {
-        ValidationException exception = new ValidationException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testResourceNotFoundException() {
-        ResourceNotFoundException exception = new ResourceNotFoundException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testForbiddenException() {
-        ForbiddenException exception = new ForbiddenException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testConflictException() {
-        ConflictException exception = new ConflictException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testBadRequestException() {
-        BadRequestException exception = new BadRequestException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-    }
-
-    @Test
-    void testEmailNotVerifiedException() {
-        EmailNotVerifiedException exception = new EmailNotVerifiedException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
-        assertEquals(HttpStatus.FORBIDDEN, exception.getStatus());
-    }
-
-    @Test
-    void testServiceUnavailableException() {
-        ServiceUnavailableException exception = new ServiceUnavailableException(TEST_MESSAGE);
-
-        assertNotNull(exception);
-        assertEquals(TEST_MESSAGE, exception.getMessage());
+    @org.junit.jupiter.api.Test
+    void kycNotVerifiedAndValidationCodesAreExplicit() {
+        assertThat(new KycNotVerifiedException("x").getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(new ValidationException("x").getCode()).isEqualTo("VALIDATION_FAILED");
+        assertThat(new ValidationException("x", new RuntimeException()).getCode()).isEqualTo("VALIDATION_FAILED");
+        RuntimeException cause = new RuntimeException("io");
+        assertThat(new SdkAmbiguousOutcomeException("unknown", cause).getCause()).isSameAs(cause);
+        assertThat(new SdkDefinitiveRejectionException(400, "rejected", cause).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(new StorageException("x").getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     }
 }

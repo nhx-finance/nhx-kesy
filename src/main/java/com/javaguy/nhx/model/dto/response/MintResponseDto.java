@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Data
@@ -21,6 +21,6 @@ public class MintResponseDto {
     private MintStatus status;
     private LocalDate dateInitiated;
     private String treasuryTransactionId;
-    private LocalDateTime createdAt;
+    private Instant createdAt;
     private String walletAddress;
 }

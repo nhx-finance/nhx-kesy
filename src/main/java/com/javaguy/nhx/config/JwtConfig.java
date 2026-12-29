@@ -1,18 +1,35 @@
 package com.javaguy.nhx.config;
 
-import lombok.Data;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.convert.DurationUnit;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
+
 @Configuration
-@Data
+@ConfigurationProperties(prefix = "jwt")
+@Getter
+@Setter
 public class JwtConfig {
-    @Value("${jwt.secret}")
+
     private String secret;
 
-    @Value("${jwt.access-token-expiry}")
-    private long accessTokenExpiry;
+    @DurationUnit(ChronoUnit.MILLIS)
+    private Duration accessTokenExpiry = Duration.ofMinutes(15);
 
-    @Value("${jwt.refresh-token-expiry}")
-    private long refreshTokenExpiry;
+    @DurationUnit(ChronoUnit.MILLIS)
+    private Duration refreshTokenExpiry = Duration.ofDays(7);
+
+    private boolean cookieSecure = true;
+
+    private String cookieSameSite = "Lax";
+
+    private String accessCookieName = "accessToken";
+
+    private String refreshCookieName = "refreshToken";
+
+    private String refreshCookiePath = "/api/auth";
 }

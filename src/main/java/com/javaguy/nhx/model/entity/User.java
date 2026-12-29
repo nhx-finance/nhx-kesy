@@ -8,8 +8,8 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -43,15 +43,18 @@ public class User {
     private String mpesaNumber;
 
     @Builder.Default
+    @Column(nullable = false)
     private Boolean termsAccepted = false;
     private String termsVersion;
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 40)
     private KycStatus kycStatus = KycStatus.UNVERIFIED;
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 40)
     private UserRole role = UserRole.INSTITUTIONAL_USER;
 
     @Builder.Default
@@ -62,14 +65,19 @@ public class User {
     @Column(nullable = false)
     private Boolean enabled = false;
 
-    private LocalDateTime verifiedAt;
-    private LocalDateTime lastLoginAt;
+    @Builder.Default
+    @Column(nullable = false)
+    private long tokenVersion = 0L;
+
+    private Instant verifiedAt;
+    private Instant lastLoginAt;
 
     @CreatedDate
-    private LocalDateTime createdAt;
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
 
     @LastModifiedDate
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 
     @Builder.Default
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)

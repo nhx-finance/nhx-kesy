@@ -60,7 +60,7 @@ public class UserController {
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Profile details saved successfully",
                     content = @Content(mediaType = "application/json",
-                            schema = @Schema(implementation = UserProfileResponse.class)))
+                            schema = @Schema(implementation = Map.class)))
     })
     @PostMapping
     @PreAuthorize("isAuthenticated()")

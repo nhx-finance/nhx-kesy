@@ -1,7 +1,11 @@
 package com.javaguy.nhx.security;
 
 import com.javaguy.nhx.config.JwtConfig;
-import io.jsonwebtoken.*;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MalformedJwtException;
+import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -10,8 +14,16 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.security.Key;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.UUID;
 
 @Component
@@ -19,115 +31,146 @@ import java.util.UUID;
 @Slf4j
 public class JwtTokenProvider {
 
+    private static final String TOKEN_TYPE_CLAIM = "token_type";
+    private static final String ACCESS_TOKEN_TYPE = "access";
+    private static final String TOKEN_VERSION_CLAIM = "ver";
+
     private final JwtConfig jwtConfig;
+    private final SecureRandom secureRandom = new SecureRandom();
     private Key key;
 
     @PostConstruct
     public void init() {
-        this.key = Keys.hmacShaKeyFor(jwtConfig.getSecret().getBytes());
+        String secret = jwtConfig.getSecret();
+        byte[] keyBytes = secret != null ? secret.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException("JWT secret must be at least 32 bytes");
+        }
+        this.key = Keys.hmacShaKeyFor(keyBytes);
     }
 
     public String generateToken(Authentication authentication) {
         UserPrincipal userPrincipal = (UserPrincipal) authentication.getPrincipal();
-        return generateToken(userPrincipal.getId());
+        return generateToken(userPrincipal.getId(), userPrincipal.getTokenVersion());
     }
 
     public String generateToken(UUID userId) {
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtConfig.getAccessTokenExpiry());
+        return generateToken(userId, 0L);
+    }
+
+    public String generateToken(UUID userId, long tokenVersion) {
+        Instant now = Instant.now();
+        Instant expiry = now.plus(jwtConfig.getAccessTokenExpiry());
 
         return Jwts.builder()
                 .setSubject(userId.toString())
-                .setIssuedAt(new Date())
-                .setExpiration(expiryDate)
-                .signWith(key, SignatureAlgorithm.HS256)
+                .setId(UUID.randomUUID().toString())
+                .claim(TOKEN_TYPE_CLAIM, ACCESS_TOKEN_TYPE)
+                .claim(TOKEN_VERSION_CLAIM, tokenVersion)
+                .setIssuedAt(Date.from(now))
+                .setExpiration(Date.from(expiry))
+                .signWith(signingKey(), SignatureAlgorithm.HS256)
                 .compact();
     }
 
     public String generateRefreshToken() {
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtConfig.getRefreshTokenExpiry());
-
-        return Jwts.builder()
-                .setId(UUID.randomUUID().toString())
-                .setIssuedAt(new Date())
-                .setExpiration(expiryDate)
-                .signWith(key, SignatureAlgorithm.HS256)
-                .compact();
+        byte[] randomBytes = new byte[32];
+        secureRandom.nextBytes(randomBytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
     }
 
-    public UUID getUserIdFromJWT(String token) {
+    public Claims parseAccessToken(String token) {
         Claims claims = Jwts.parserBuilder()
-                .setSigningKey(key)
+                .setSigningKey(signingKey())
                 .build()
                 .parseClaimsJws(token)
                 .getBody();
+        if (!ACCESS_TOKEN_TYPE.equals(claims.get(TOKEN_TYPE_CLAIM, String.class))) {
+            throw new MalformedJwtException("Invalid access token type");
+        }
+        return claims;
+    }
 
-        return UUID.fromString(claims.getSubject());
+    public UUID getUserIdFromJWT(String token) {
+        return UUID.fromString(parseAccessToken(token).getSubject());
     }
 
     public boolean validateToken(String authToken) {
         try {
-            Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(authToken);
+            parseAccessToken(authToken);
             return true;
-        } catch (io.jsonwebtoken.security.SecurityException | MalformedJwtException ex) {
-            log.error("Invalid JWT signature");
-        } catch (ExpiredJwtException ex) {
-            log.error("Expired JWT token");
-        } catch (UnsupportedJwtException ex) {
-            log.error("Unsupported JWT token");
-        } catch (IllegalArgumentException ex) {
-            log.error("JWT claims string is empty.");
+        } catch (JwtException | IllegalArgumentException ex) {
+            log.debug("Rejected JWT token: {}", ex.getClass().getSimpleName());
+            return false;
         }
-        return false;
     }
 
     public Date getExpiryDateFromToken(String token) {
-        Claims claims = Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
-        return claims.getExpiration();
+        return parseAccessToken(token).getExpiration();
     }
 
     public ResponseCookie generateJwtCookie(String jwt) {
-        return ResponseCookie.from("accessToken", jwt)
+        return ResponseCookie.from(jwtConfig.getAccessCookieName(), jwt)
                 .httpOnly(true)
-                .secure(false)
+                .secure(jwtConfig.isCookieSecure())
+                .sameSite(jwtConfig.getCookieSameSite())
                 .path("/")
-                .maxAge(jwtConfig.getAccessTokenExpiry() / 1000)
+                .maxAge(jwtConfig.getAccessTokenExpiry().toSeconds())
                 .build();
     }
 
     public ResponseCookie generateJwtRefreshCookie(String refreshToken) {
-        return ResponseCookie.from("refreshToken", refreshToken)
+        return ResponseCookie.from(jwtConfig.getRefreshCookieName(), refreshToken)
                 .httpOnly(true)
-                .secure(false)
-                .path("/")
-                .maxAge(jwtConfig.getRefreshTokenExpiry() / 1000)
+                .secure(jwtConfig.isCookieSecure())
+                .sameSite(jwtConfig.getCookieSameSite())
+                .path(jwtConfig.getRefreshCookiePath())
+                .maxAge(jwtConfig.getRefreshTokenExpiry().toSeconds())
                 .build();
     }
 
     public String getJwtRefreshCookieName() {
-        return "refreshToken";
+        return jwtConfig.getRefreshCookieName();
+    }
+
+    public String getAccessCookieName() {
+        return jwtConfig.getAccessCookieName();
     }
 
     public ResponseCookie getCleanJwtCookie() {
-        return ResponseCookie.from("accessToken", "")
+        return ResponseCookie.from(jwtConfig.getAccessCookieName(), "")
                 .httpOnly(true)
-                .secure(false)
+                .secure(jwtConfig.isCookieSecure())
+                .sameSite(jwtConfig.getCookieSameSite())
                 .path("/")
-                .maxAge(0)
+                .maxAge(Duration.ZERO)
                 .build();
     }
 
     public ResponseCookie getCleanJwtRefreshCookie() {
-        return ResponseCookie.from("refreshToken", "")
+        return ResponseCookie.from(jwtConfig.getRefreshCookieName(), "")
                 .httpOnly(true)
-                .secure(false)
-                .path("/")
-                .maxAge(0)
+                .secure(jwtConfig.isCookieSecure())
+                .sameSite(jwtConfig.getCookieSameSite())
+                .path(jwtConfig.getRefreshCookiePath())
+                .maxAge(Duration.ZERO)
                 .build();
+    }
+
+    public static String hashToken(String rawToken) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(rawToken.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 digest unavailable", ex);
+        }
+    }
+
+    private Key signingKey() {
+        if (key == null) {
+            init();
+        }
+        return key;
     }
 }

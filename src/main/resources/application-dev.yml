@@ -1,51 +1,26 @@
 spring:
-  h2:
-    console:
-      enabled: true
-      path: /h2-console
   datasource:
-    url: jdbc:h2:mem:nhxdb
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
-  jpa:
-    hibernate:
-      ddl-auto: create-drop
-    show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${DB_NAME:nhxserver}
+    username: ${DB_USERNAME:nhxuser}
+    password: ${DB_PASSWORD:nhxpass}
+    driver-class-name: org.postgresql.Driver
   mail:
-    host: localhost
-    port: 1025
-    username: mongsdev@nhx.com
-    protocol: smtp
-storage:
-  kyc:
-    container-name: kyc-documents
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+            required: false
 
-logging:
-  level:
-    com.javaguy.nhx: DEBUG
-
-resilience4j:
-  retry:
-    instances:
-      sdkApi:
-        max-attempts: 3
-        wait-duration: 500
-        retry-exceptions:
-          - org.springframework.web.client.ResourceAccessException
-          - java.net.SocketTimeoutException
-        ignore-exceptions:
-          - com.javaguy.nhx.exception.custom.BadRequestException
-  circuitbreaker:
-    instances:
-      sdkApi:
-        failure-rate-threshold: 50
-        slow-call-rate-threshold: 50
-        slow-call-duration-threshold: 30000
-        sliding-window-size: 10
-        minimum-number-of-calls: 5
-        wait-duration-in-open-state: 10000
-        permitted-number-of-calls-in-half-open-state: 3
+app:
+  cors:
+    allowed-origins: http://localhost:3000,https://www.nhx.finance,https://nhx.finance,https://admin.nhx.finance
+  mint:
+    network: ${APP_MINT_NETWORK:hedera-testnet}
+    reconciliation-enabled: false
+  outbox:
+    enabled: true
