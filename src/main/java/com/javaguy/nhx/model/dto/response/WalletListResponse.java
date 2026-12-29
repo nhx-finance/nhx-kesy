@@ -1,5 +1,6 @@
 package com.javaguy.nhx.model.dto.response;
 
+import com.javaguy.nhx.model.enums.WalletStatus;
 import lombok.Builder;
 import lombok.Data;
 
@@ -16,5 +17,8 @@ public class WalletListResponse {
     public static class WalletSummary {
         private UUID walletId;
         private String address;
+        private String network;
+        private WalletStatus status;
+        private boolean verified;
     }
 }

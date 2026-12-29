@@ -3,38 +3,39 @@ package com.javaguy.nhx.config;
 import com.azure.storage.blob.BlobContainerClient;
 import com.azure.storage.blob.BlobContainerClientBuilder;
 import com.azure.storage.common.StorageSharedKeyCredential;
-import org.springframework.beans.factory.annotation.Value;
+import com.javaguy.nhx.config.properties.AzureStorageProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 
 @Configuration
+@Profile("prod")
 public class AzureBlobConfig {
 
-    @Value("${spring.cloud.azure.storage.blob.account-name}")
-    private String accountName;
+    private final String accountName;
+    private final String accountKey;
+    private final String containerName;
 
-    @Value("${spring.cloud.azure.storage.blob.account-key}")
-    private String accountKey;
+    @Autowired
+    public AzureBlobConfig(AzureStorageProperties properties) {
+        this(properties.accountName(), properties.accountKey(), properties.containerName());
+    }
 
-    @Value("${spring.cloud.azure.storage.blob.container-name}")
-    private String containerName;
+    public AzureBlobConfig(String accountName, String accountKey, String containerName) {
+        this.accountName = accountName;
+        this.accountKey = accountKey;
+        this.containerName = containerName;
+    }
 
     @Bean
     public BlobContainerClient blobContainerClient() {
         String endpoint = String.format("https://%s.blob.core.windows.net", accountName);
-
         StorageSharedKeyCredential credential = new StorageSharedKeyCredential(accountName, accountKey);
-
-        BlobContainerClient containerClient = new BlobContainerClientBuilder()
+        return new BlobContainerClientBuilder()
                 .endpoint(endpoint)
                 .credential(credential)
                 .containerName(containerName)
                 .buildClient();
-
-        if (!containerClient.exists()) {
-            containerClient.create();
-        }
-
-        return containerClient;
     }
 }

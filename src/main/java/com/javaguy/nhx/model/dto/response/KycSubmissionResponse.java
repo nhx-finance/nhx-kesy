@@ -7,6 +7,7 @@ import lombok.Data;
 @Builder
 public class KycSubmissionResponse {
     private String kycId;
+    private String submissionId;
     private String status;
     private String message;
 }

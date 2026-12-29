@@ -2,7 +2,8 @@ package com.javaguy.nhx.model.entity;
 
 import jakarta.persistence.*;
 import lombok.Data;
-import java.time.LocalDateTime;
+
+import java.time.Instant;
 
 @Entity
 @Table(name = "newsletter_subscribers")
@@ -16,10 +17,13 @@ public class NewsletterSubscriber {
     @Column(unique = true, nullable = false)
     private String email;
 
-    private LocalDateTime subscribedAt;
+    @Column(nullable = false)
+    private Instant subscribedAt;
 
     @PrePersist
     protected void onCreate() {
-        subscribedAt = LocalDateTime.now();
+        if (subscribedAt == null) {
+            subscribedAt = Instant.now();
+        }
     }
 }

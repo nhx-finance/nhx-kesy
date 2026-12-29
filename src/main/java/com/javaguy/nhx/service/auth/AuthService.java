@@ -1,10 +1,11 @@
 package com.javaguy.nhx.service.auth;
 
+import com.javaguy.nhx.config.JwtConfig;
 import com.javaguy.nhx.exception.custom.AccountDisabledException;
 import com.javaguy.nhx.exception.custom.ConflictException;
 import com.javaguy.nhx.exception.custom.EmailNotVerifiedException;
-import com.javaguy.nhx.exception.custom.InternalServerException;
 import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
+import com.javaguy.nhx.exception.custom.TooManyRequestsException;
 import com.javaguy.nhx.exception.custom.UnauthorizedException;
 import com.javaguy.nhx.model.dto.request.ForgotPasswordRequest;
 import com.javaguy.nhx.model.dto.request.LoginRequest;
@@ -13,27 +14,41 @@ import com.javaguy.nhx.model.dto.request.SignupRequest;
 import com.javaguy.nhx.model.dto.request.VerifyOtpRequest;
 import com.javaguy.nhx.model.dto.response.AuthResponse;
 import com.javaguy.nhx.model.entity.RefreshToken;
+import com.javaguy.nhx.model.entity.RevokedAccessToken;
 import com.javaguy.nhx.model.entity.User;
+import com.javaguy.nhx.model.enums.OtpPurpose;
+import com.javaguy.nhx.model.enums.OutboxEventType;
+import com.javaguy.nhx.model.enums.UserRole;
 import com.javaguy.nhx.repository.RefreshTokenRepository;
+import com.javaguy.nhx.repository.RevokedAccessTokenRepository;
 import com.javaguy.nhx.repository.UserRepository;
 import com.javaguy.nhx.security.JwtTokenProvider;
 import com.javaguy.nhx.security.UserPrincipal;
-import lombok.RequiredArgsConstructor;
+import com.javaguy.nhx.service.email.outbox.NotificationOutboxService;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
-import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class AuthService {
 
@@ -43,71 +58,103 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider tokenProvider;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final RevokedAccessTokenRepository revokedAccessTokenRepository;
+    private final JwtConfig jwtConfig;
+    private final Clock clock;
+    private final NotificationOutboxService notificationOutboxService;
+    private final RateLimitService rateLimitService;
+    private final TransactionTemplate transactionTemplate;
 
-    @Value("${jwt.access-token-expiry}")
-    private Long accessTokenExpiry;
-
-    @Value("${jwt.refresh-token-expiry}")
-    private Long refreshTokenExpiry;
+    public AuthService(UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
+                       OtpService otpService,
+                       AuthenticationManager authenticationManager,
+                       JwtTokenProvider tokenProvider,
+                       RefreshTokenRepository refreshTokenRepository,
+                       RevokedAccessTokenRepository revokedAccessTokenRepository,
+                       JwtConfig jwtConfig,
+                       Clock clock,
+                       NotificationOutboxService notificationOutboxService,
+                       RateLimitService rateLimitService,
+                       PlatformTransactionManager transactionManager) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.otpService = otpService;
+        this.authenticationManager = authenticationManager;
+        this.tokenProvider = tokenProvider;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.revokedAccessTokenRepository = revokedAccessTokenRepository;
+        this.jwtConfig = jwtConfig;
+        this.clock = clock;
+        this.notificationOutboxService = notificationOutboxService;
+        this.rateLimitService = rateLimitService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
 
     @Transactional
     public void signup(SignupRequest request) {
-        if (userRepository.existsByEmail(request.email())) {
-            throw new ConflictException("Email already in use: " + request.email());
+        String email = normalizeEmail(request.email());
+        if (userRepository.findByEmail(email).isPresent()) {
+            throw new ConflictException("Email is already registered");
         }
 
         User user = User.builder()
-                .email(request.email())
+                .email(email)
                 .passwordHash(passwordEncoder.encode(request.password()))
-                .createdAt(LocalDateTime.now())
+                .enabled(false)
+                .emailVerified(false)
+                .role(UserRole.INSTITUTIONAL_USER)
+                .tokenVersion(0L)
                 .build();
-
         userRepository.save(user);
 
-        try {
-            otpService.sendOtp(request.email());
-            log.info("User registered successfully: {}", request.email());
-        } catch (Exception e) {
-            log.error("Failed to send OTP to {}", request.email(), e);
-            throw new InternalServerException("Failed to send verification email");
-        }
+        otpService.sendOtp(email, OtpPurpose.EMAIL_VERIFICATION);
+        log.info("User registered pending verification userId={}", user.getId());
     }
 
     @Transactional
     public AuthResponse verifyOtp(VerifyOtpRequest request) {
-        otpService.verifyOtp(request.email(), request.otp());
+        String email = normalizeEmail(request.email());
+        otpService.consumeOtp(email, OtpPurpose.EMAIL_VERIFICATION, request.otp());
 
-        User user = userRepository.findByEmail(request.email())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + request.email()));
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         if (user.isEmailVerified()) {
-            log.warn("Attempt to verify already verified email: {}", request.email());
-            revokeAllUserTokens(user);
-        } else {
-            user.setEmailVerified(true);
-            user.setEnabled(true);
-            user.setVerifiedAt(LocalDateTime.now());
-            userRepository.save(user);
-            log.info("Email verified for user: {}", request.email());
+            throw new ConflictException("Email is already verified");
         }
 
-        log.info("User logged in after OTP verification: {}", request.email());
-        return createTokensForUser(user);
+        user.setEmailVerified(true);
+        user.setEnabled(true);
+        user.setVerifiedAt(Instant.now(clock));
+        userRepository.save(user);
+
+        String firstName = user.getFirstName() != null ? user.getFirstName() : "";
+        notificationOutboxService.enqueueForUser(user, OutboxEventType.WELCOME_EMAIL,
+                Map.of("firstName", firstName), "welcome:" + user.getId());
+
+        AuthResponse response = createTokensForUser(user, UUID.randomUUID());
+        log.info("Email verified and session issued userId={}", user.getId());
+        return response;
     }
 
-    @Transactional
     public AuthResponse login(LoginRequest request) {
+        return login(request, "unknown");
+    }
+
+    public AuthResponse login(LoginRequest request, String clientIp) {
+        String email = normalizeEmail(request.email());
+        rateLimitService.checkLoginAllowed(email, clientIp);
+
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(
-                            request.email(),
-                            request.password()
-                    )
-            );
-        } catch (BadCredentialsException e) {
-            log.warn("Failed login attempt for: {}", request.email());
+                    new UsernamePasswordAuthenticationToken(email, request.password()));
+        } catch (BadCredentialsException | UsernameNotFoundException ex) {
+            rateLimitService.recordLoginFailure(email, clientIp);
             throw new UnauthorizedException("Invalid email or password");
+        } catch (DisabledException ex) {
+            throw new AccountDisabledException("Account is disabled");
         }
 
         UserPrincipal userPrincipal = (UserPrincipal) authentication.getPrincipal();
@@ -115,72 +162,83 @@ public class AuthService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         if (!user.isEmailVerified()) {
-            log.warn("Login attempt with unverified email: {}", request.email());
             throw new EmailNotVerifiedException("Please verify your email before logging in");
         }
-
         if (!user.isEnabled()) {
-            log.warn("Login attempt for disabled account: {}", request.email());
             throw new AccountDisabledException("Account is disabled");
         }
 
-        user.setLastLoginAt(LocalDateTime.now());
+        rateLimitService.resetLoginAttempts(email, clientIp);
+        user.setLastLoginAt(Instant.now(clock));
         userRepository.save(user);
 
-        log.info("User logged in successfully: {}", request.email());
-        return createTokensForUser(user);
+        AuthResponse response = createTokensForUser(user, UUID.randomUUID());
+        log.info("User logged in userId={}", user.getId());
+        return response;
     }
 
-    @Transactional
-    public AuthResponse refreshToken(String refreshTokenString) {
-        RefreshToken existingToken = refreshTokenRepository
-                .findByToken(refreshTokenString)
-                .orElseThrow(() -> new UnauthorizedException("Invalid refresh token"));
-
-        if (existingToken.getExpiryDate().isBefore(LocalDateTime.now())) {
-            refreshTokenRepository.delete(existingToken);
-            log.warn("Expired refresh token used: {}", existingToken.getUser().getEmail());
-            throw new UnauthorizedException("Refresh token expired. Please login again");
+    public AuthResponse refreshToken(String rawToken) {
+        if (!StringUtils.hasText(rawToken)) {
+            throw new UnauthorizedException("Invalid refresh token");
         }
 
-        User user = existingToken.getUser();
-
-        if (!user.isEnabled()) {
-            refreshTokenRepository.delete(existingToken);
-            throw new AccountDisabledException("User account is disabled");
+        RotationOutcome outcome = transactionTemplate.execute(status -> rotateLocked(rawToken));
+        if (outcome == null) {
+            throw new UnauthorizedException("Invalid refresh token");
         }
-
-        String newAccessToken = tokenProvider.generateToken(user.getId());
-        String newRefreshToken = tokenProvider.generateRefreshToken();
-
-        RefreshToken newToken = RefreshToken.builder()
-                .user(user)
-                .token(newRefreshToken)
-                .expiryDate(LocalDateTime.now().plusSeconds(refreshTokenExpiry))
-                .createdAt(LocalDateTime.now())
-                .build();
-
-        refreshTokenRepository.save(newToken);
-        refreshTokenRepository.delete(existingToken);
-
-        log.info("Tokens refreshed for user: {}", user.getEmail());
-
-        return AuthResponse.builder()
-                .userId(user.getId())
-                .accessToken(newAccessToken)
-                .refreshToken(newRefreshToken)
-                .expiresIn(accessTokenExpiry)
-                .role(user.getRole().name())
-                .build();
+        if (outcome.disabledAccount()) {
+            throw new AccountDisabledException(outcome.failureMessage());
+        }
+        if (outcome.failureMessage() != null) {
+            throw new UnauthorizedException(outcome.failureMessage());
+        }
+        return outcome.response();
     }
 
-    @Transactional
-    public void logout(String refreshTokenString) {
-        refreshTokenRepository.findByToken(refreshTokenString)
-                .ifPresent(token -> {
-                    refreshTokenRepository.delete(token);
-                    log.info("User logged out: {}", token.getUser().getEmail());
+    public void logout(String refreshTokenRaw) {
+        logout(refreshTokenRaw, null);
+    }
+
+    public void logout(String refreshTokenRaw, String accessTokenRaw) {
+        if (StringUtils.hasText(refreshTokenRaw)) {
+            try {
+                transactionTemplate.executeWithoutResult(status -> {
+                    String hash = JwtTokenProvider.hashToken(refreshTokenRaw);
+                    Instant now = Instant.now(clock);
+                    refreshTokenRepository.findByTokenHash(hash).ifPresent(token -> {
+                        token.setRevokedAt(now);
+                        refreshTokenRepository.revokeFamily(token.getFamilyId(), now);
+                    });
                 });
+            } catch (RuntimeException ex) {
+                log.warn("Refresh token revocation failed during logout type={}", ex.getClass().getSimpleName());
+            }
+        }
+
+        if (StringUtils.hasText(accessTokenRaw)) {
+            try {
+                Claims claims = tokenProvider.parseAccessToken(accessTokenRaw);
+                String jti = claims.getId();
+                Instant expiresAt = claims.getExpiration() != null
+                        ? claims.getExpiration().toInstant() : Instant.now(clock);
+                if (StringUtils.hasText(jti)) {
+                    Instant now = Instant.now(clock);
+                    transactionTemplate.executeWithoutResult(status -> {
+                        if (!revokedAccessTokenRepository.existsByJti(jti)) {
+                            revokedAccessTokenRepository.save(RevokedAccessToken.builder()
+                                    .jti(jti)
+                                    .expiresAt(expiresAt)
+                                    .createdAt(now)
+                                    .build());
+                        }
+                    });
+                }
+            } catch (DataIntegrityViolationException ex) {
+                log.debug("Access token already denylisted during logout");
+            } catch (JwtException | IllegalArgumentException ex) {
+                log.debug("Access token not denylisted during logout: {}", ex.getClass().getSimpleName());
+            }
+        }
     }
 
     @Transactional
@@ -188,59 +246,186 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-        revokeAllUserTokens(user);
-        log.info("Logged out user {} from all devices", user.getEmail());
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(userId, Instant.now(clock));
+        log.info("Logged out all devices userId={}", userId);
     }
 
-    @Transactional
     public void forgotPassword(ForgotPasswordRequest request) {
-        userRepository.findByEmail(request.email())
-                .ifPresentOrElse(
-                        user -> {
-                            otpService.sendPasswordResetOtp(request.email());
-                            log.info("Password reset OTP sent to: {}", request.email());
-                        },
-                        () -> log.warn("Password reset requested for non-existent email: {}", request.email())
-                );
+        forgotPassword(request, "unknown");
+    }
+
+    public void forgotPassword(ForgotPasswordRequest request, String clientIp) {
+        rateLimitService.checkPublicEmailFlowAllowed(clientIp);
+        String email = normalizeEmail(request.email());
+
+        try {
+            userRepository.findByEmail(email).ifPresent(user -> {
+                if (user.isEnabled()) {
+                    otpService.sendPasswordResetOtp(email);
+                }
+            });
+        } catch (TooManyRequestsException ex) {
+            log.debug("Password reset OTP suppressed by cooldown or hourly limit");
+        } catch (RuntimeException ex) {
+            log.warn("Password reset OTP enqueue failed type={}", ex.getClass().getSimpleName());
+        }
+    }
+
+    public void resendVerificationOtp(String email) {
+        resendVerificationOtp(email, "unknown");
+    }
+
+    public void resendVerificationOtp(String email, String clientIp) {
+        rateLimitService.checkPublicEmailFlowAllowed(clientIp);
+        String normalizedEmail = normalizeEmail(email);
+
+        try {
+            userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
+                if (!user.isEmailVerified()) {
+                    otpService.sendOtp(normalizedEmail, OtpPurpose.EMAIL_VERIFICATION);
+                }
+            });
+        } catch (TooManyRequestsException ex) {
+            log.debug("Verification OTP resend suppressed by cooldown or hourly limit");
+        } catch (RuntimeException ex) {
+            log.warn("Verification OTP resend enqueue failed type={}", ex.getClass().getSimpleName());
+        }
     }
 
     @Transactional
     public void resetPassword(ResetPasswordRequest request) {
-        otpService.verifyOtp(request.email(), request.otp());
+        String email = normalizeEmail(request.email());
+        otpService.consumeOtp(email, OtpPurpose.PASSWORD_RESET, request.otp());
 
-        User user = userRepository.findByEmail(request.email())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + request.email()));
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        user.setTokenVersion(user.getTokenVersion() + 1);
         userRepository.save(user);
 
-        revokeAllUserTokens(user);
-        log.info("Password reset successfully for user: {}", request.email());
+        Instant now = Instant.now(clock);
+        refreshTokenRepository.revokeAllByUserId(user.getId(), now);
+        otpService.invalidateAllUnusedOtps(email);
+        log.info("Password reset completed userId={}", user.getId());
     }
 
-    private AuthResponse createTokensForUser(User user) {
-        String accessToken = tokenProvider.generateToken(user.getId());
-        String refreshToken = tokenProvider.generateRefreshToken();
+    @Transactional
+    public void setUserEnabled(UUID userId, boolean enabled) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-        RefreshToken refreshTokenEntity = RefreshToken.builder()
+        user.setEnabled(enabled);
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        userRepository.save(user);
+        if (!enabled) {
+            refreshTokenRepository.revokeAllByUserId(userId, Instant.now(clock));
+        }
+        log.info("Admin updated account enabled state userId={} enabled={}", userId, enabled);
+    }
+
+    private RotationOutcome rotateLocked(String rawToken) {
+        String hash = JwtTokenProvider.hashToken(rawToken);
+        Instant now = Instant.now(clock);
+        RefreshToken existing = refreshTokenRepository.findByTokenHash(hash).orElse(null);
+
+        if (existing == null) {
+            return RotationOutcome.failure(false, "Invalid refresh token");
+        }
+
+        if (existing.isRevokedOrUsed()) {
+            refreshTokenRepository.revokeFamily(existing.getFamilyId(), now);
+            log.warn("Refresh token replay detected familyId={}", existing.getFamilyId());
+            return RotationOutcome.failure(false, "Refresh token reuse detected; session revoked");
+        }
+
+        if (existing.getExpiryDate().isBefore(now)) {
+            existing.setRevokedAt(now);
+            refreshTokenRepository.save(existing);
+            return RotationOutcome.failure(false, "Refresh token expired. Please login again");
+        }
+
+        User user = existing.getUser();
+        if (user == null || !user.isEnabled()) {
+            refreshTokenRepository.revokeAllByUserId(user != null ? user.getId() : null, now);
+            return RotationOutcome.disabled("Account is disabled");
+        }
+
+        String newRefreshRaw = tokenProvider.generateRefreshToken();
+        String newRefreshHash = JwtTokenProvider.hashToken(newRefreshRaw);
+
+        existing.setUsedAt(now);
+        existing.setRevokedAt(now);
+        existing.setReplacedByHash(newRefreshHash);
+        refreshTokenRepository.save(existing);
+
+        RefreshToken replacement = RefreshToken.builder()
                 .user(user)
-                .token(refreshToken)
-                .expiryDate(LocalDateTime.now().plusSeconds(refreshTokenExpiry))
-                .createdAt(LocalDateTime.now())
+                .tokenHash(newRefreshHash)
+                .familyId(existing.getFamilyId())
+                .expiryDate(now.plus(jwtConfig.getRefreshTokenExpiry()))
+                .createdAt(now)
+                .usedAt(null)
+                .revokedAt(null)
                 .build();
+        refreshTokenRepository.save(replacement);
 
-        refreshTokenRepository.save(refreshTokenEntity);
+        String newAccessToken = tokenProvider.generateToken(user.getId(), user.getTokenVersion());
+        AuthResponse response = AuthResponse.builder()
+                .userId(user.getId())
+                .accessToken(newAccessToken)
+                .refreshToken(newRefreshRaw)
+                .expiresIn(jwtConfig.getAccessTokenExpiry().toSeconds())
+                .role(user.getRole().name())
+                .build();
+        return RotationOutcome.success(response);
+    }
+
+    private AuthResponse createTokensForUser(User user, UUID familyId) {
+        String accessToken = tokenProvider.generateToken(user.getId(), user.getTokenVersion());
+        String rawRefreshToken = tokenProvider.generateRefreshToken();
+        Instant now = Instant.now(clock);
+
+        RefreshToken refreshToken = RefreshToken.builder()
+                .user(user)
+                .tokenHash(JwtTokenProvider.hashToken(rawRefreshToken))
+                .familyId(familyId)
+                .expiryDate(now.plus(jwtConfig.getRefreshTokenExpiry()))
+                .createdAt(now)
+                .usedAt(null)
+                .revokedAt(null)
+                .build();
+        refreshTokenRepository.save(refreshToken);
 
         return AuthResponse.builder()
                 .userId(user.getId())
                 .accessToken(accessToken)
-                .refreshToken(refreshToken)
-                .expiresIn(accessTokenExpiry)
+                .refreshToken(rawRefreshToken)
+                .expiresIn(jwtConfig.getAccessTokenExpiry().toSeconds())
                 .role(user.getRole().name())
                 .build();
     }
 
-    private void revokeAllUserTokens(User user) {
-        refreshTokenRepository.deleteByUser(user);
+    private String normalizeEmail(String email) {
+        if (email == null) {
+            return "";
+        }
+        return email.toLowerCase(Locale.ROOT).trim();
+    }
+
+    private record RotationOutcome(AuthResponse response, String failureMessage, boolean disabledAccount) {
+        static RotationOutcome success(AuthResponse response) {
+            return new RotationOutcome(response, null, false);
+        }
+
+        static RotationOutcome failure(boolean disabledAccount, String message) {
+            return new RotationOutcome(null, message, disabledAccount);
+        }
+
+        static RotationOutcome disabled(String message) {
+            return new RotationOutcome(null, message, true);
+        }
     }
 }

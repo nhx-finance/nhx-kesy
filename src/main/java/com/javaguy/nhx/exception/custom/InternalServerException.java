@@ -1,16 +1,13 @@
 package com.javaguy.nhx.exception.custom;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ResponseStatus;
 
-@ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-public class InternalServerException extends RuntimeException {
-
+public class InternalServerException extends BaseException {
     public InternalServerException(String message) {
-        super(message);
+        super(message, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
     public InternalServerException(String message, Throwable cause) {
-        super(message, cause);
+        super(message, HttpStatus.INTERNAL_SERVER_ERROR, cause);
     }
 }

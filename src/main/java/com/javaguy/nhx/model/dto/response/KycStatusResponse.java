@@ -11,4 +11,7 @@ import java.util.List;
 public class KycStatusResponse {
     private KycStatus status;
     private List<String> documents;
+    private String caseId;
+    private Long version;
+    private String rejectionReason;
 }

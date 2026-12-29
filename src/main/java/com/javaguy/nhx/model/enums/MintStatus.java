@@ -1,9 +1,15 @@
 package com.javaguy.nhx.model.enums;
 
 public enum MintStatus {
-    PENDING,
-    CONFIRMED,
-    MINTED,
-    TRANSFERRED,
-    FAILED
+    REQUESTED,
+    PAYMENT_PENDING,
+    PAYMENT_CONFIRMED,
+    APPROVED,
+    MINT_SUBMITTED,
+    MINT_CONFIRMED,
+    TRANSFER_SUBMITTED,
+    COMPLETED,
+    REJECTED,
+    FAILED,
+    RECONCILIATION_REQUIRED
 }

@@ -13,18 +13,26 @@ public class OpenApiConfig {
 
     @Bean
     public OpenAPI customOpenAPI() {
-        final String securitySchemeName = "bearerAuth";
         return new OpenAPI()
-                .addSecurityItem(new SecurityRequirement().addList(securitySchemeName))
+                .addSecurityItem(new SecurityRequirement().addList("bearerAuth").addList("sessionCookie"))
                 .components(new Components()
-                        .addSecuritySchemes(securitySchemeName,
-                                new SecurityScheme()
-                                        .name(securitySchemeName)
-                                        .type(SecurityScheme.Type.HTTP)
-                                        .scheme("bearer")
-                                        .bearerFormat("JWT")))
-                .info(new Info().title("NHX Kesy Platform API")
-                        .version("1.0")
-                        .description("API documentation for the NHX Kesy Platform"));
+                        .addSecuritySchemes("bearerAuth", new SecurityScheme()
+                                .name("bearerAuth")
+                                .type(SecurityScheme.Type.HTTP)
+                                .scheme("bearer")
+                                .bearerFormat("JWT"))
+                        .addSecuritySchemes("sessionCookie", new SecurityScheme()
+                                .type(SecurityScheme.Type.APIKEY)
+                                .in(SecurityScheme.In.COOKIE)
+                                .name("accessToken"))
+                        .addSecuritySchemes("csrfToken", new SecurityScheme()
+                                .type(SecurityScheme.Type.APIKEY)
+                                .in(SecurityScheme.In.HEADER)
+                                .name("X-XSRF-TOKEN")))
+                .info(new Info()
+                        .title("NHX Kesy Platform API")
+                        .version("2.0")
+                        .description("Payment-gated KESY issuance API. Browser sessions use HttpOnly cookies plus the "
+                                + "XSRF-TOKEN cookie (sent back as X-XSRF-TOKEN) on state-changing requests."));
     }
 }

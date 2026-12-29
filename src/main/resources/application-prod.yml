@@ -2,25 +2,24 @@ spring:
   datasource:
     url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
       ddl-auto: validate
     show-sql: false
-    database-platform: org.hibernate.dialect.PostgreSQLDialect
   mail:
-    host: smtp.gmail.com
-    port: ${MAIL_PORT}
-    username: ${MAIL_USERNAME:}
-    password: ${MAIL_PASSWORD:}
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
     properties:
       mail:
         smtp:
           auth: true
           starttls:
             enable: true
-    protocol: smtp
+            required: true
   cloud:
     azure:
       storage:
@@ -30,50 +29,39 @@ spring:
           account-key: ${STORAGE_ACCOUNT_KEY}
 
 jwt:
-  secret: ${JWT_SECRET:}
-  access-token-expiry: ${ACCESS_TOKEN_EXPIRY}
-  refresh-token-expiry: ${REFRESH_TOKEN_EXPIRY}
+  secret: ${JWT_SECRET}
+  access-token-expiry: ${ACCESS_TOKEN_EXPIRY:15m}
+  refresh-token-expiry: ${REFRESH_TOKEN_EXPIRY:7d}
+  cookie-secure: true
+  cookie-same-site: ${COOKIE_SAME_SITE:Lax}
+
 app:
-  name: nhx
-  support-email: ${SUPPORT_EMAIL:}
-  base-url: ${BASE_URL:}
+  name: ${APP_NAME:NHX KESY}
+  base-url: ${APP_BASE_URL}
+  support-email: ${APP_SUPPORT_EMAIL}
+  admin-email: ${ADMIN_NOTIFICATION_EMAIL}
+  domain: ${APP_DOMAIN:nhx.finance}
+  otp:
+    hash-pepper: ${OTP_HASH_PEPPER}
+  mint:
+    network: ${APP_MINT_NETWORK:hedera-mainnet}
+    reconciliation-enabled: true
+    payment-webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+  outbox:
+    enabled: true
+  wallet:
+    mirror-network: ${HEDERA_MIRROR_NETWORK:hedera-mainnet}
+    mirror-node-url: ${HEDERA_MIRROR_NODE_URL:https://mainnet-public.mirrornode.hedera.com}
 
 admin:
   notification:
-    email: ${ADMIN_NOTIFICATION_EMAIL:}
+    email: ${ADMIN_NOTIFICATION_EMAIL}
 
 multisig:
-  api:
-    url: ${MULTISIG_API_URL}
-  account-id: ${ACCOUNT_ID}
-  network: ${MULTISIG_NETWORK}
-  key-list:
-    - ${PUBLIC_KEY}
-    - ${PUBLIC_KEY2}
-    - ${PUBLIC_KEY3}
+  account-id: ${ACCOUNT_ID:}
+  network: ${MULTISIG_NETWORK:mainnet}
+  key-list: []
 
 sdk:
   url: ${SDK_URL}
   sdk-api-key: ${SDK_API_KEY}
-
-resilience4j:
-  retry:
-    instances:
-      sdkApi:
-        max-attempts: 3
-        wait-duration: 1000
-        retry-exceptions:
-          - org.springframework.web.client.ResourceAccessException
-          - java.net.SocketTimeoutException
-        ignore-exceptions:
-          - com.javaguy.nhx.exception.custom.BadRequestException
-  circuitbreaker:
-    instances:
-      sdkApi:
-        failure-rate-threshold: 50
-        slow-call-rate-threshold: 50
-        slow-call-duration-threshold: 40000
-        sliding-window-size: 10
-        minimum-number-of-calls: 5
-        wait-duration-in-open-state: 30000
-        permitted-number-of-calls-in-half-open-state: 3

@@ -6,6 +6,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import com.javaguy.nhx.exception.custom.ConflictException;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -14,15 +17,17 @@ public class NewsletterService {
 
     private final NewsletterSubscriberRepository newsletterSubscriberRepository;
 
+    @Transactional
     public void subscribe(String email) {
-        if (newsletterSubscriberRepository.findByEmail(email).isPresent()) {
-            log.warn("Attempted to subscribe with existing email: {}", email);
+        String normalized = email.trim().toLowerCase(Locale.ROOT);
+        if (newsletterSubscriberRepository.findByEmail(normalized).isPresent()) {
+            log.warn("Duplicate newsletter subscription attempt");
             throw new ConflictException("Email is already subscribed to the newsletter.");
         }
 
         NewsletterSubscriber subscriber = new NewsletterSubscriber();
-        subscriber.setEmail(email);
+        subscriber.setEmail(normalized);
         newsletterSubscriberRepository.save(subscriber);
-        log.info("Email subscribed to newsletter: {}", email);
+        log.info("Newsletter subscription created");
     }
 }

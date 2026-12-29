@@ -1,128 +1,96 @@
 package com.javaguy.nhx.service.storage;
 
+import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.StorageException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.web.multipart.MultipartFile;
+import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
 class LocalFileStorageServiceTest {
 
-    @InjectMocks
-    private LocalFileStorageService localFileStorageService;
+    @TempDir
+    Path tempDir;
 
-    private Path tempBasePath;
-    private String folder = "test-folder";
-    private String fileName = "original_file_name.txt";
-    private byte[] fileContent = "Test content for the file.".getBytes();
-    private MultipartFile mockMultipartFile;
+    private LocalFileStorageService service;
 
     @BeforeEach
-    void setUp() throws IOException {
-        tempBasePath = Files.createTempDirectory("local-storage-test");
-        ReflectionTestUtils.setField(localFileStorageService, "basePath", tempBasePath.toAbsolutePath().toString());
-
-        mockMultipartFile = new MockMultipartFile(
-                "file", fileName, "text/plain", fileContent);
-    }
-
-    @AfterEach
-    void tearDown() throws IOException {
-        Files.walk(tempBasePath)
-                .sorted(java.util.Comparator.reverseOrder())
-                .map(Path::toFile)
-                .forEach(java.io.File::delete);
+    void setUp() {
+        service = new LocalFileStorageService(tempDir.resolve("base").toString());
     }
 
     @Test
-    void store_Success() {
-        String storedPath = localFileStorageService.store(folder, mockMultipartFile);
+    void storeOpenDeleteRoundTripReturnsRelativeKeyAndNotAbsolutePath() throws Exception {
+        String key = "kyc/111/222/front-abc.png";
+        byte[] content = "private-png-bytes".getBytes(StandardCharsets.UTF_8);
 
-        assertNotNull(storedPath);
-        Path expectedFilePath = Paths.get(storedPath);
-        assertTrue(Files.exists(expectedFilePath));
-        assertTrue(storedPath.contains(folder));
-        assertTrue(storedPath.contains(sanitizeFilename(fileName)));
-        assertDoesNotThrow(() -> Files.readAllBytes(expectedFilePath));
-        assertArrayEquals(fileContent, assertDoesNotThrow(() -> Files.readAllBytes(expectedFilePath)));
-    }
+        StoredObject stored = service.store(key, new ByteArrayInputStream(content), content.length, "image/png", "hash");
 
-    @Test
-    void store_NullFolder_Success() {
-        String storedPath = localFileStorageService.store(null, mockMultipartFile);
+        assertEquals(key, stored.objectKey());
+        assertEquals(content.length, stored.sizeBytes());
+        assertFalse(stored.objectKey().startsWith("/"));
 
-        assertNotNull(storedPath);
-        Path expectedFilePath = Paths.get(storedPath);
-        assertTrue(Files.exists(expectedFilePath));
-        assertFalse(storedPath.contains(folder)); // Should not contain "test-folder"
-        assertTrue(storedPath.contains(sanitizeFilename(fileName)));
-    }
-
-    @Test
-    void store_EmptyFolder_Success() {
-        String storedPath = localFileStorageService.store("", mockMultipartFile);
-
-        assertNotNull(storedPath);
-        Path expectedFilePath = Paths.get(storedPath);
-        assertTrue(Files.exists(expectedFilePath));
-        assertFalse(storedPath.contains(folder)); // Should not contain "test-folder"
-        assertTrue(storedPath.contains(sanitizeFilename(fileName)));
-    }
-
-    @Test
-    void store_FolderWithDotDot_SanitizedSuccessfully() {
-        String maliciousFolder = "malicious/../safe";
-        String storedPath = localFileStorageService.store(maliciousFolder, mockMultipartFile);
-
-        assertNotNull(storedPath);
-        Path expectedFilePath = Paths.get(storedPath);
-        assertTrue(Files.exists(expectedFilePath));
-        // The path normalization resolves "../" so "malicious" won't be in final path
-        assertTrue(storedPath.contains("safe"));
-    }
-
-    @Test
-    void store_IOExceptionDuringDirectoryCreation_ThrowsStorageException() throws IOException {
-        // Mock Files.createDirectories to throw IOException
-        try (var mockedFiles = mockStatic(Files.class, CALLS_REAL_METHODS)) {
-            mockedFiles.when(() -> Files.createDirectories(any(Path.class)))
-                    .thenThrow(new IOException("Cannot create directory"));
-
-            assertThrows(StorageException.class, () -> localFileStorageService.store(folder, mockMultipartFile));
+        Path written = tempDir.resolve("base").resolve(key);
+        assertTrue(Files.exists(written));
+        try {
+            Set<PosixFilePermission> perms = Files.getPosixFilePermissions(written);
+            assertEquals(PosixFilePermissions.fromString("rw-------"), perms);
+        } catch (UnsupportedOperationException ignored) {
+            // Non-POSIX filesystem
         }
+
+        StorageObjectContent opened = service.open(key);
+        try (var stream = opened.content()) {
+            assertArrayEquals(content, stream.readAllBytes());
+        }
+        assertEquals("image/png", opened.contentType());
+        assertEquals(content.length, opened.sizeBytes());
+
+        service.delete(key);
+        assertFalse(Files.exists(written));
+        assertThrows(ResourceNotFoundException.class, () -> service.open(key));
+
+        assertDoesNotThrow(() -> service.delete(key));
+        assertDoesNotThrow(() -> service.delete("kyc/nonexistent/key.png"));
     }
 
     @Test
-    void store_IOExceptionDuringFileWrite_ThrowsStorageException() throws IOException {
-        // Mock Files.write to throw IOException
-        try (var mockedFiles = mockStatic(Files.class, CALLS_REAL_METHODS)) {
-            // Allow createDirectories to work but mock write
-            mockedFiles.when(() -> Files.createDirectories(any(Path.class)))
-                    .thenCallRealMethod();
-            mockedFiles.when(() -> Files.write(any(Path.class), any(byte[].class)))
-                    .thenThrow(new IOException("Cannot write file"));
+    void overwriteOfCommittedKeyRejectedAndOriginalPreserved() throws Exception {
+        String key = "kyc/a/b/front-1.png";
+        service.store(key, new ByteArrayInputStream("first".getBytes()), 5, "image/png", null);
 
-            assertThrows(StorageException.class, () -> localFileStorageService.store(folder, mockMultipartFile));
-        }
+        assertThrows(StorageException.class, () ->
+                service.store(key, new ByteArrayInputStream("second".getBytes()), 6, "image/png", null));
+
+        assertArrayEquals("first".getBytes(), Files.readAllBytes(tempDir.resolve("base").resolve(key)));
     }
 
-    private String sanitizeFilename(String originalFilename) {
-        if (originalFilename == null)
-            return "file";
-        return originalFilename.replaceAll("[^a-zA-Z0-9_.-]", "_");
+    @Test
+    void traversalAndAbsoluteKeysRejectedAndNothingWrittenOutsideBase() {
+        assertThrows(StorageException.class, () ->
+                service.store("../escape.bin", new ByteArrayInputStream("x".getBytes()), 1, "application/octet-stream", null));
+        assertFalse(Files.exists(tempDir.resolve("escape.bin")));
+
+        Path outsideAbsolute = tempDir.resolve("outside-absolute.bin");
+        assertThrows(StorageException.class, () ->
+                service.store(outsideAbsolute.toAbsolutePath().toString(),
+                        new ByteArrayInputStream("x".getBytes()), 1, "application/octet-stream", null));
+        assertFalse(Files.exists(outsideAbsolute));
+
+        assertThrows(StorageException.class, () ->
+                service.store("/tmp/escape-kyc-test.bin", new ByteArrayInputStream("x".getBytes()), 1, "application/octet-stream", null));
+        assertFalse(Files.exists(Path.of("/tmp/escape-kyc-test.bin")));
+
+        assertThrows(StorageException.class, () -> service.open("../../etc/passwd"));
+        assertThrows(StorageException.class, () -> service.delete(null));
     }
 }

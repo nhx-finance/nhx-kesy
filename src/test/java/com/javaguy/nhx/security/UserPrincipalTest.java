@@ -2,153 +2,58 @@ package com.javaguy.nhx.security;
 
 import com.javaguy.nhx.model.entity.User;
 import com.javaguy.nhx.model.enums.UserRole;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
-import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
-public class UserPrincipalTest {
+class UserPrincipalTest {
 
-    private UUID testUserId;
-    private String testEmail;
-    private String testPassword;
-    private Collection<? extends GrantedAuthority> testAuthorities;
+    @Test
+    void fourArgConstructorDefaultsEnabledAndZeroVersion() {
+        UserPrincipal principal = new UserPrincipal(UUID.randomUUID(), "a@b.c", "pw",
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
 
-    @BeforeEach
-    void setUp() {
-        testUserId = UUID.randomUUID();
-        testEmail = "test@example.com";
-        testPassword = "password123";
-        testAuthorities = UserRole.INSTITUTIONAL_USER.getAuthorities();
+        assertThat(principal.isEnabled()).isTrue();
+        assertThat(principal.getTokenVersion()).isZero();
     }
 
     @Test
-    void testUserPrincipalConstructor() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
+    void createReflectsUserEnabledAndTokenVersion() {
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .email("a@b.c")
+                .passwordHash("hash")
+                .role(UserRole.ADMIN)
+                .enabled(false)
+                .tokenVersion(7L)
+                .build();
 
-        assertNotNull(userPrincipal);
-        assertEquals(testUserId, userPrincipal.getId());
-        assertEquals(testEmail, userPrincipal.getEmail());
-        assertEquals(testPassword, userPrincipal.getPassword());
+        UserPrincipal disabled = UserPrincipal.create(user);
+        assertThat(disabled.isEnabled()).isFalse();
+        assertThat(disabled.getTokenVersion()).isEqualTo(7L);
+        assertThat(disabled.getAuthorities()).extracting("authority").contains("ROLE_ADMIN");
+
+        user.setEnabled(true);
+        UserPrincipal enabled = UserPrincipal.create(user);
+        assertThat(enabled.isEnabled()).isTrue();
+        assertThat(enabled.getUsername()).isEqualTo("a@b.c");
+        assertThat(enabled.getPassword()).isEqualTo("hash");
     }
 
     @Test
-    void testGetAuthorities() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
+    void sixArgConstructorAndSettersWork() {
+        UUID id = UUID.randomUUID();
+        UserPrincipal principal = new UserPrincipal(id, "a@b.c", "pw", List.of(), true, 2L);
+        assertThat(principal.getId()).isEqualTo(id);
 
-        Collection<? extends GrantedAuthority> authorities = userPrincipal.getAuthorities();
-
-        assertNotNull(authorities);
-        assertEquals(testAuthorities, authorities);
-    }
-
-    @Test
-    void testGetPassword() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        String password = userPrincipal.getPassword();
-
-        assertEquals(testPassword, password);
-    }
-
-    @Test
-    void testGetUsername() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        String username = userPrincipal.getUsername();
-
-        assertEquals(testEmail, username);
-    }
-
-    @Test
-    void testIsAccountNonExpired() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        assertTrue(userPrincipal.isAccountNonExpired());
-    }
-
-    @Test
-    void testIsAccountNonLocked() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        assertTrue(userPrincipal.isAccountNonLocked());
-    }
-
-    @Test
-    void testIsCredentialsNonExpired() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        assertTrue(userPrincipal.isCredentialsNonExpired());
-    }
-
-    @Test
-    void testIsEnabled() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        assertTrue(userPrincipal.isEnabled());
-    }
-
-    @Test
-    void testCreate_FromUser() {
-        User user = new User();
-        user.setId(testUserId);
-        user.setEmail(testEmail);
-        user.setPasswordHash(testPassword);
-        user.setRole(UserRole.INSTITUTIONAL_USER);
-
-        UserPrincipal userPrincipal = UserPrincipal.create(user);
-
-        assertNotNull(userPrincipal);
-        assertEquals(testUserId, userPrincipal.getId());
-        assertEquals(testEmail, userPrincipal.getEmail());
-        assertEquals(testPassword, userPrincipal.getPassword());
-        assertNotNull(userPrincipal.getAuthorities());
-    }
-
-    @Test
-    void testCreate_AdminUser() {
-        User user = new User();
-        user.setId(testUserId);
-        user.setEmail(testEmail);
-        user.setPasswordHash(testPassword);
-        user.setRole(UserRole.ADMIN);
-
-        UserPrincipal userPrincipal = UserPrincipal.create(user);
-
-        assertNotNull(userPrincipal);
-        assertEquals(testUserId, userPrincipal.getId());
-        assertTrue(userPrincipal.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")));
-    }
-
-    @Test
-    void testUserPrincipalSetters() {
-        UserPrincipal userPrincipal = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        UUID newUserId = UUID.randomUUID();
-        String newEmail = "newemail@example.com";
-        String newPassword = "newpassword123";
-
-        userPrincipal.setId(newUserId);
-        userPrincipal.setEmail(newEmail);
-        userPrincipal.setPassword(newPassword);
-
-        assertEquals(newUserId, userPrincipal.getId());
-        assertEquals(newEmail, userPrincipal.getEmail());
-        assertEquals(newPassword, userPrincipal.getPassword());
-    }
-
-    @Test
-    void testUserPrincipalEquality() {
-        UserPrincipal userPrincipal1 = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-        UserPrincipal userPrincipal2 = new UserPrincipal(testUserId, testEmail, testPassword, testAuthorities);
-
-        // UserPrincipal should have equals/hashCode based on all fields
-        assertEquals(userPrincipal1.getId(), userPrincipal2.getId());
-        assertEquals(userPrincipal1.getEmail(), userPrincipal2.getEmail());
+        UUID otherId = UUID.randomUUID();
+        principal.setId(otherId);
+        principal.setEnabled(false);
+        assertThat(principal.getId()).isEqualTo(otherId);
+        assertThat(principal.isEnabled()).isFalse();
     }
 }

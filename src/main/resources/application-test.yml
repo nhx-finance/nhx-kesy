@@ -1,44 +1,59 @@
 spring:
-  application:
-    name: nhx-kesy-platform
   datasource:
-    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=false;MODE=PostgreSQL
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
+    url: jdbc:postgresql://localhost:5432/test_placeholder
+    username: test
+    password: test
+    driver-class-name: org.postgresql.Driver
   jpa:
-    database-platform: org.hibernate.dialect.H2Dialect
-    hibernate:
-      ddl-auto: create-drop
     show-sql: false
-    properties:
-      hibernate:
-        format_sql: true
+    hibernate:
+      ddl-auto: validate
   mail:
     host: localhost
     port: 1025
-    username: user
-    password: pass
+    username: ""
+    password: ""
     properties:
       mail:
         smtp:
           auth: false
           starttls:
             enable: false
+            required: false
 
-  azure:
-    storage:
-      blob:
-        account-name: mockaccount
-        account-key: mockkey
-        connection-string: DefaultEndpointsProtocol=https;AccountName=mockaccount;AccountKey=mockkey;EndpointSuffix=core.windows.net
+jwt:
+  secret: test-jwt-secret-key-with-at-least-32-characters
+  access-token-expiry: 15m
+  refresh-token-expiry: 7d
+  cookie-secure: false
+
+app:
+  admin-email: admin@test.example
+  auth:
+    cleanup-enabled: false
+  outbox:
+    enabled: false
+  mint:
+    network: hedera-testnet
+    reconciliation-enabled: false
+  kyc:
+    cleanup-enabled: false
+  wallet:
+    mirror-network: hedera-testnet
+    mirror-node-url: http://localhost:1
+
+storage:
+  local:
+    base-path: ./target/test-kyc-storage
+
+sdk:
+  url: http://localhost:1
+  sdk-api-key: test-sdk-key
+  connect-timeout: 2s
+  read-timeout: 3s
 
 logging:
   level:
     com.javaguy.nhx: INFO
-    org.springframework.security: INFO
+    org.springframework.security: WARN
     org.hibernate: OFF
-
-app:
-  admin:
-    email: admin@test.com

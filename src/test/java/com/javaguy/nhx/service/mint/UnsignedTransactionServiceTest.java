@@ -40,7 +40,6 @@ class UnsignedTransactionServiceTest {
         @Mock
         private ResponseSpec responseSpec;
 
-        @InjectMocks
         private UnsignedTransactionService unsignedTransactionService;
 
         private String multisigApiUrl = "http://mock-multisig-api.com";
@@ -48,7 +47,9 @@ class UnsignedTransactionServiceTest {
 
         @BeforeEach
         void setUp() {
-                ReflectionTestUtils.setField(unsignedTransactionService, "multisigApiUrl", multisigApiUrl);
+                com.javaguy.nhx.config.MultisigProperties props = new com.javaguy.nhx.config.MultisigProperties();
+                props.getApi().setUrl(multisigApiUrl);
+                unsignedTransactionService = new UnsignedTransactionService(restClient, props);
 
                 unsignedTransactionRequest = UnsignedTransactionRequest.builder()
                                 .transaction_message("test message")

@@ -1,6 +1,6 @@
 package com.javaguy.nhx.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.javaguy.nhx.exception.custom.ResourceNotFoundException;
 import com.javaguy.nhx.exception.custom.ValidationException;
 import com.javaguy.nhx.model.dto.request.DetailsRequest;
@@ -16,7 +16,7 @@ import com.javaguy.nhx.service.auth.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.UUID;
 
@@ -39,9 +40,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import com.javaguy.nhx.repository.RevokedAccessTokenRepository;
 
 @WebMvcTest(UserController.class)
 class UserControllerTest {
+    @MockitoBean private RevokedAccessTokenRepository revokedAccessTokenRepository;
+
 
         @Autowired
         private MockMvc mockMvc;
@@ -88,10 +92,10 @@ class UserControllerTest {
                 mintResponseDto = MintResponseDto.builder()
                                 .id(UUID.randomUUID())
                                 .amountKes(BigDecimal.TEN)
-                                .status(com.javaguy.nhx.model.enums.MintStatus.PENDING)
+                                .status(com.javaguy.nhx.model.enums.MintStatus.PAYMENT_PENDING)
                                 .dateInitiated(LocalDate.now())
                                 .walletAddress("0x123abc")
-                                .createdAt(LocalDateTime.now())
+                                .createdAt(Instant.now())
                                 .build();
         }
 

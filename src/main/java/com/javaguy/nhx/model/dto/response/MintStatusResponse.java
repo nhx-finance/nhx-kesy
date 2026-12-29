@@ -5,7 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Data
@@ -14,6 +14,9 @@ public class MintStatusResponse {
     private UUID requestId;
     private MintStatus status;
     private BigDecimal tokensMinted;
-    private LocalDateTime dateInitiated;
-    private LocalDateTime dateCompleted;
+    private Instant dateInitiated;
+    private Instant dateCompleted;
+    private String paymentReference;
+    private Instant paymentExpiresAt;
+    private Long version;
 }
