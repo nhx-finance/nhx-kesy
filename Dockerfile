@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/root/.m2 mvn -B -DskipTests package
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-RUN addgroup -S app && adduser -S -G app app
+RUN apk upgrade --no-cache && addgroup -S app && adduser -S -G app app
 COPY --from=build /workspace/target/nhx-*.jar /app/app.jar
 RUN chown app:app /app/app.jar
 USER app
